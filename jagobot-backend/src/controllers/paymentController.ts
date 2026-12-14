@@ -3,29 +3,110 @@ import * as path from 'path';
 import * as fs from 'fs';
 import prisma from '../lib/prisma';
 import { isCdnConfigured, uploadToCdn } from '../lib/cdn';
+import {
+    daysRemaining,
+    expireStaleSubscriptions,
+    getEntitlements,
+    getRunningSubscriptions,
+    planActivation,
+    planDailyTokens,
+    planName,
+    planPrice,
+    planChannels,
+    resetDailyCountersIfNeeded,
+} from '../lib/subscriptions';
 
 // ─── USER-FACING: Get current subscription ───
 
+const decorate = (row: any) => ({
+    ...row,
+    planName: planName(row.planType),
+    price: planPrice(row.planType),
+    channels: planChannels(row.planType),
+    daysRemaining: daysRemaining(row.endDate),
+});
+
+// ─── USER-FACING: Get primary subscription (kompatibel dengan UI lama) ───
+
 export const getMySubscription = async (req: Request, res: Response) => {
     try {
-        const userId = (req as any).user.id || (req as any).user.userId;
-        const subscription = await prisma.subscription.findFirst({
-            where: { userId: Number(userId) },
-            orderBy: { createdAt: 'desc' }
-        });
+        const userId = Number((req as any).user.id || (req as any).user.userId);
+        await expireStaleSubscriptions(userId);
 
-        // Check if subscription has expired
-        if (subscription && subscription.endDate && subscription.endDate < new Date() && subscription.status === 'active') {
-            await prisma.subscription.update({
-                where: { id: subscription.id },
-                data: { status: 'expired' }
-            });
-            subscription.status = 'expired';
+        const running = await getRunningSubscriptions(userId);
+        if (running.length > 0) {
+            // Paket aktif dengan masa berlaku paling panjang dipakai sebagai "utama".
+            return res.json({ data: decorate({ ...running[running.length - 1], status: 'active' }) });
         }
 
-        res.json({ data: subscription });
+        const latest = await prisma.subscription.findFirst({
+            where: { userId },
+            orderBy: { createdAt: 'desc' },
+        });
+        return res.json({ data: latest ? decorate(latest) : null });
     } catch (error: any) {
         res.status(500).json({ message: 'Gagal mengambil data subscription', error: error.message });
+    }
+};
+
+// ─── USER-FACING: Semua langganan, dipisah per status ───
+
+export const getMySubscriptions = async (req: Request, res: Response) => {
+    try {
+        const userId = Number((req as any).user.id || (req as any).user.userId);
+        await expireStaleSubscriptions(userId);
+
+        const now = new Date();
+        const running = await resetDailyCountersIfNeeded(await getRunningSubscriptions(userId));
+
+        const others = await prisma.subscription.findMany({
+            where: {
+                userId,
+                OR: [
+                    { status: { in: ['pending', 'scheduled', 'expired', 'inactive'] } },
+                    { status: 'active', endDate: { lte: now } },
+                    // Data lama: baris 'active' yang tanggal mulainya masih di masa depan
+                    // (efek logika approve lama) tetap ditampilkan sebagai antrean.
+                    { status: 'active', startDate: { gt: now } },
+                ],
+            },
+            orderBy: { createdAt: 'desc' },
+        });
+
+        const active = running.map((row) => decorate(row));
+        const scheduledRows = others.filter(
+            (row) =>
+                (row.status === 'scheduled' || (row.status === 'active' && row.startDate && row.startDate > now)) &&
+                (!row.endDate || row.endDate > now)
+        );
+        const scheduledIds = new Set(scheduledRows.map((row) => row.id));
+        const scheduled = scheduledRows.map(decorate);
+        const pending = others.filter((row) => row.status === 'pending').map(decorate);
+        const history = others
+            .filter((row) => row.status !== 'pending' && !scheduledIds.has(row.id))
+            .map(decorate);
+
+        const entitlements = await getEntitlements(userId);
+
+        return res.json({
+            data: {
+                active,
+                scheduled,
+                pending,
+                history,
+                summary: {
+                    hasActive: active.length > 0,
+                    planTypes: entitlements.planTypes,
+                    channels: entitlements.channels,
+                    dailyTokenQuota: entitlements.dailyTokenQuota,
+                    tokensUsedToday: entitlements.tokensUsedToday,
+                    remaining: entitlements.remaining,
+                    endsAt: entitlements.endsAt,
+                },
+            },
+        });
+    } catch (error: any) {
+        res.status(500).json({ message: 'Gagal mengambil daftar langganan', error: error.message });
     }
 };
 
@@ -36,13 +117,7 @@ export const submitPaymentProof = async (req: Request, res: Response) => {
         const userId = (req as any).user.id || (req as any).user.userId;
         const { planType, amount } = req.body;
 
-        const pricing: Record<string, number> = {
-            basic: 349000,
-            whatsapp: 139000,
-            telegram: 95999,
-            'whatsapp+telegram': 234999,
-        };
-        const expectedAmount = pricing[String(planType)];
+        const expectedAmount = planPrice(String(planType));
         if (!expectedAmount) return res.status(400).json({ message: 'Paket tidak valid.' });
         if (Number(amount) !== expectedAmount) {
             return res.status(400).json({ message: `Nominal paket harus Rp${expectedAmount.toLocaleString('id-ID')}.` });
@@ -54,15 +129,28 @@ export const submitPaymentProof = async (req: Request, res: Response) => {
 
         const ext = (file.originalname.match(/\.[a-z0-9]+$/i)?.[0] || '.jpg').toLowerCase();
         const proofFileName = `proof-${userId}-${Date.now()}${ext}`;
-        let proofUrl: string;
-        if (isCdnConfigured()) {
-            const asset = await uploadToCdn(file.buffer, proofFileName, file.mimetype);
-            proofUrl = asset.url;
-        } else {
+
+        // Simpan ke disk server sendiri. Dipakai sebagai fallback bila CDN menolak
+        // (mis. 413 Request Entity Too Large untuk gambar > limit CDN).
+        const saveLocally = () => {
             const dir = path.join(__dirname, '../../uploads/proofs');
             fs.mkdirSync(dir, { recursive: true });
             fs.writeFileSync(path.join(dir, proofFileName), file.buffer);
-            proofUrl = `/uploads/proofs/${proofFileName}`;
+            return `/uploads/proofs/${proofFileName}`;
+        };
+
+        let proofUrl: string;
+        if (isCdnConfigured()) {
+            try {
+                const asset = await uploadToCdn(file.buffer, proofFileName, file.mimetype);
+                proofUrl = asset.url;
+            } catch (cdnError: any) {
+                // Jangan gagalkan pembayaran hanya karena CDN; bukti tetap tersimpan.
+                console.warn('[Payment] CDN gagal, bukti disimpan lokal:', cdnError?.message);
+                proofUrl = saveLocally();
+            }
+        } else {
+            proofUrl = saveLocally();
         }
 
         const existingPending = await prisma.paymentProof.findFirst({
@@ -77,7 +165,7 @@ export const submitPaymentProof = async (req: Request, res: Response) => {
                     userId: Number(userId),
                     planType: String(planType),
                     status: 'pending',
-                    dailyTokenQuota: ({ basic: 5000, whatsapp: 15000, telegram: 10000, 'whatsapp+telegram': 20000 } as Record<string, number>)[String(planType)],
+                    dailyTokenQuota: planDailyTokens(String(planType)) ?? 5000,
                 },
             });
             const proof = await tx.paymentProof.create({
@@ -123,37 +211,42 @@ export const getMyPaymentProofs = async (req: Request, res: Response) => {
 
 export const checkTokenQuota = async (req: Request, res: Response) => {
     try {
-        const userId = (req as any).user.id || (req as any).user.userId;
-        const subscription = await prisma.subscription.findFirst({
-            where: { userId: Number(userId), status: 'active' },
-        });
+        const userId = Number((req as any).user.id || (req as any).user.userId);
 
-        if (!subscription) {
-            return res.json({ data: { hasSubscription: false, tokensUsedToday: 0, dailyTokenQuota: 0 } });
+        // Kuota harian = jumlah kuota semua paket yang sedang berjalan.
+        const running = await resetDailyCountersIfNeeded(await getRunningSubscriptions(userId));
+
+        if (running.length === 0) {
+            return res.json({ data: { hasSubscription: false, tokensUsedToday: 0, dailyTokenQuota: 0, remaining: 0, plans: [] } });
         }
 
-        // Reset daily counter if new day
-        const now = new Date();
-        const lastReset = subscription.lastQuotaReset;
-        const isNewDay = now.toDateString() !== lastReset.toDateString();
-
-        if (isNewDay) {
-            await prisma.subscription.update({
-                where: { id: subscription.id },
-                data: { tokensUsedToday: 0, lastQuotaReset: now }
-            });
-            subscription.tokensUsedToday = 0;
-        }
+        const dailyTokenQuota = running.reduce((total, row) => total + (row.dailyTokenQuota || 0), 0);
+        const tokensUsedToday = running.reduce((total, row) => total + (row.tokensUsedToday || 0), 0);
+        const endDate = running.reduce<Date | null>((latest, row) => {
+            if (!row.endDate) return latest;
+            if (!latest || row.endDate > latest) return row.endDate;
+            return latest;
+        }, null);
 
         res.json({
             data: {
                 hasSubscription: true,
-                planType: subscription.planType,
-                tokensUsedToday: subscription.tokensUsedToday,
-                dailyTokenQuota: subscription.dailyTokenQuota,
-                remaining: subscription.dailyTokenQuota - subscription.tokensUsedToday,
-                endDate: subscription.endDate
-            }
+                planType: running.map((row) => row.planType).join('+'),
+                planTypes: running.map((row) => row.planType),
+                tokensUsedToday,
+                dailyTokenQuota,
+                remaining: Math.max(dailyTokenQuota - tokensUsedToday, 0),
+                endDate,
+                plans: running.map((row) => ({
+                    id: row.id,
+                    planType: row.planType,
+                    planName: planName(row.planType),
+                    dailyTokenQuota: row.dailyTokenQuota,
+                    tokensUsedToday: row.tokensUsedToday,
+                    endDate: row.endDate,
+                    daysRemaining: daysRemaining(row.endDate),
+                })),
+            },
         });
     } catch (error: any) {
         res.status(500).json({ message: 'Gagal cek kuota', error: error.message });
@@ -173,7 +266,25 @@ export const adminListPaymentProofs = async (req: Request, res: Response) => {
                 subscription: { select: { planType: true, status: true } }
             }
         });
-        res.json({ data: proofs });
+
+        // Berapa paket aktif yang sudah dimiliki tiap user — penting saat approve
+        // supaya admin tahu pembelian ini akan aktif sekarang atau masuk antrean.
+        const running = await prisma.subscription.groupBy({
+            by: ['userId'],
+            where: {
+                status: 'active',
+                OR: [{ endDate: null }, { endDate: { gt: new Date() } }],
+            },
+            _count: { _all: true },
+        });
+        const runningCount = new Map(running.map((row) => [row.userId, row._count._all]));
+
+        res.json({
+            data: proofs.map((proof) => ({
+                ...proof,
+                user: proof.user ? { ...proof.user, activePlans: runningCount.get(proof.userId) ?? 0 } : proof.user,
+            })),
+        });
     } catch (error: any) {
         res.status(500).json({ message: 'Gagal mengambil data pembayaran', error: error.message });
     }
@@ -205,10 +316,8 @@ export const adminReviewPayment = async (req: Request, res: Response) => {
             return res.status(400).json({ message: 'Bukti atau langganan terkait tidak lengkap.' });
         }
 
-        const pricing: Record<string, number> = {
-            basic: 349000, whatsapp: 139000, telegram: 95999, 'whatsapp+telegram': 234999,
-        };
-        if (pricing[proof.subscription.planType] !== proof.amount) {
+        const expectedAmount = planPrice(proof.subscription.planType);
+        if (!expectedAmount || expectedAmount !== proof.amount) {
             return res.status(400).json({ message: 'Nominal bukti tidak sesuai harga paket.' });
         }
         if (proof.subscription.status !== 'pending') {
@@ -217,30 +326,41 @@ export const adminReviewPayment = async (req: Request, res: Response) => {
 
         if (action === 'approve') {
             const now = new Date();
-            const active = await prisma.subscription.findFirst({
-                where: { userId: proof.userId, status: 'active', endDate: { gt: now } },
-                orderBy: { endDate: 'desc' },
-                select: { endDate: true },
-            });
-            const startDate = active?.endDate && active.endDate > now ? active.endDate : now;
-            const endDate = new Date(startDate);
-            endDate.setMonth(endDate.getMonth() + 1);
 
             const processed = await prisma.$transaction(async (tx) => {
                 const claimed = await tx.paymentProof.updateMany({
                     where: { id: proof.id, status: 'pending' },
                     data: { status: 'approved', adminNote: adminNote || null },
                 });
-                if (claimed.count !== 1) return false;
+                if (claimed.count !== 1) return null;
+
+                // Paket beda → aktif sekarang. Paket sama yang masih berjalan → diantrekan.
+                const activation = await planActivation(proof.userId, proof.subscription!.planType, tx);
+
                 const activated = await tx.subscription.updateMany({
                     where: { id: proof.subscriptionId!, status: 'pending' },
-                    data: { status: 'active', startDate, endDate, tokensUsedToday: 0, lastQuotaReset: now },
+                    data: {
+                        status: activation.status,
+                        startDate: activation.startDate,
+                        endDate: activation.endDate,
+                        tokensUsedToday: 0,
+                        lastQuotaReset: now,
+                    },
                 });
                 if (activated.count !== 1) throw new Error('Langganan tidak lagi berstatus pending.');
-                return true;
+                return activation;
             });
+
             if (!processed) return res.status(409).json({ message: 'Pembayaran sudah diproses oleh admin lain.' });
-            return res.json({ message: 'Pembayaran disetujui. Subscription diaktifkan.' });
+
+            const startLabel = processed.startDate.toLocaleDateString('id-ID');
+            return res.json({
+                message:
+                    processed.status === 'scheduled'
+                        ? `Pembayaran disetujui. Paket diantrekan dan mulai berjalan ${startLabel}.`
+                        : 'Pembayaran disetujui. Subscription diaktifkan.',
+                data: { status: processed.status, startDate: processed.startDate, endDate: processed.endDate },
+            });
         }
 
         const processed = await prisma.$transaction(async (tx) => {
@@ -275,7 +395,25 @@ export const adminListSubscriptions = async (req: Request, res: Response) => {
                 paymentProofs: { orderBy: { createdAt: 'desc' }, take: 1 }
             }
         });
-        res.json({ data: subscriptions });
+
+        const running = await prisma.subscription.groupBy({
+            by: ['userId'],
+            where: {
+                status: 'active',
+                OR: [{ endDate: null }, { endDate: { gt: new Date() } }],
+            },
+            _count: { _all: true },
+        });
+        const runningCount = new Map(running.map((row) => [row.userId, row._count._all]));
+
+        res.json({
+            data: subscriptions.map((sub) => ({
+                ...sub,
+                planName: planName(sub.planType),
+                daysRemaining: daysRemaining(sub.endDate),
+                activePlansForUser: runningCount.get(sub.userId) ?? 0,
+            })),
+        });
     } catch (error: any) {
         res.status(500).json({ message: 'Gagal mengambil data subscription', error: error.message });
     }

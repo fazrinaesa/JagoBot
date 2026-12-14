@@ -26,6 +26,7 @@ import { AdminPaymentPage } from "./pages/AdminPaymentPage";
 import { AiConfigPage } from "./pages/AiConfigPage";
 import { ApiUsagePage } from "./pages/ApiUsagePage";
 import { QuestionsPage } from "./pages/QuestionsPage";
+import { KnowledgeGapsPage } from "./pages/KnowledgeGapsPage";
 import { UsersPage } from "./pages/UsersPage";
 import { AdminOverviewPage } from "./pages/AdminOverviewPage";
 import { RequireSuperAdmin } from "./components/RequireSuperAdmin";
@@ -83,6 +84,11 @@ export default function App() {
           <Route path="/dashboard/chat-logs" element={
             <DashboardLayout>
               <RequireAuthenticated><ChatLogsPage /></RequireAuthenticated>
+            </DashboardLayout>
+          } />
+          <Route path="/dashboard/gaps" element={
+            <DashboardLayout>
+              <RequireAuthenticated><KnowledgeGapsPage /></RequireAuthenticated>
             </DashboardLayout>
           } />
           <Route path="/dashboard/notifications" element={

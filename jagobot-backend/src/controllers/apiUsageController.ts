@@ -45,12 +45,32 @@ export const getUsageSummary = async (req: any, res: Response) => {
         });
         const userMap = new Map(users.map(u => [u.id, u]));
 
-        // Kuota harian dari langganan aktif.
+        // Kuota harian = gabungan semua langganan yang sedang berjalan.
         const subs = await prisma.subscription.findMany({
-            where: { userId: { in: userIds.length ? userIds : [-1] }, status: 'active' },
+            where: {
+                userId: { in: userIds.length ? userIds : [-1] },
+                status: 'active',
+                OR: [{ endDate: null }, { endDate: { gt: new Date() } }],
+            },
             select: { userId: true, planType: true, dailyTokenQuota: true, tokensUsedToday: true, endDate: true },
         });
-        const subMap = new Map(subs.map(s => [s.userId, s]));
+        const subMap = new Map<number, { planType: string; dailyTokenQuota: number; tokensUsedToday: number; endDate: Date | null }>();
+        for (const sub of subs) {
+            const current = subMap.get(sub.userId);
+            if (!current) {
+                subMap.set(sub.userId, {
+                    planType: sub.planType,
+                    dailyTokenQuota: sub.dailyTokenQuota,
+                    tokensUsedToday: sub.tokensUsedToday,
+                    endDate: sub.endDate,
+                });
+                continue;
+            }
+            current.planType = `${current.planType}+${sub.planType}`;
+            current.dailyTokenQuota += sub.dailyTokenQuota;
+            current.tokensUsedToday += sub.tokensUsedToday;
+            if (sub.endDate && (!current.endDate || sub.endDate > current.endDate)) current.endDate = sub.endDate;
+        }
 
         const data = grouped
             .map(g => {

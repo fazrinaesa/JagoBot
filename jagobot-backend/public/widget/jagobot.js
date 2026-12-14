@@ -192,7 +192,29 @@
   });
 
   // 5. LOGIKA FUNGSI KIRIM PESAN KE API PUBLIC BACKEND
-  async function sendMessage() {
+  /**
+ * Kunci sesi percakapan untuk browser ini.
+ *
+ * Tanpa ini setiap pesan dianggap percakapan baru, sehingga bot tidak bisa
+ * memahami pertanyaan lanjutan dan dashboard tidak bisa mengelompokkan
+ * pertanyaan per pelanggan.
+ */
+function getSessionKey() {
+  try {
+    var key = 'jagobot-session-' + botId;
+    var existing = window.localStorage.getItem(key);
+    if (existing) return existing;
+    var generated = 'web-' + botId + '-' + Date.now().toString(36) + '-' +
+      Math.random().toString(36).slice(2, 8);
+    window.localStorage.setItem(key, generated);
+    return generated;
+  } catch (e) {
+    // localStorage bisa diblokir (mode privat / kebijakan situs).
+    return 'web-' + botId + '-anonim';
+  }
+}
+
+async function sendMessage() {
     const messageText = inputField.value.trim();
     if (!messageText) return;
 
@@ -213,7 +235,11 @@
         },
         body: JSON.stringify({
           botId: botId,
-          message: messageText
+          message: messageText,
+          // Kunci sesi per browser: pesan berikutnya melanjutkan percakapan
+          // yang sama sehingga pertanyaan lanjutan ("kalau yang itu berapa?")
+          // tetap nyambung. Disimpan di localStorage agar tahan refresh.
+          sessionKey: getSessionKey()
         })
       });
 
@@ -224,8 +250,11 @@
       if (loadingEl) loadingEl.remove();
 
       // Tampilkan balasan AI resmi dari backend
-      if (data && data.reply) {
-        appendMessage(data.reply, 'bot');
+      // Backend mengirim `reply` di level atas (kontrak lama). Bentuk `data`
+      // disediakan sebagai tambahan, jadi keduanya diterima.
+      var botReply = (data && data.reply) || (data && data.data && data.data.aiResponse);
+      if (botReply) {
+        appendMessage(botReply, 'bot');
       } else {
         appendMessage('Maaf, sistem sedang mengalami kendala. Coba lagi nanti.', 'bot');
       }

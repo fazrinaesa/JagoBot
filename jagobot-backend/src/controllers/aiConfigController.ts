@@ -48,6 +48,86 @@ export const listProviders = async (_req: any, res: Response) => {
 };
 
 /**
+ * GET /api/admin/ai/effective
+ *
+ * Menampilkan sumber model yang BENAR-BENAR dipakai saat ini, termasuk
+ * cadangan dari .env ketika tabel provider kosong. Tidak pernah mengirim
+ * API key — hanya status ada/tidak dan nama model.
+ */
+export const getEffectiveAiConfig = async (_req: any, res: Response) => {
+    try {
+        const dbProviders = await prisma.aiProviderConfig.findMany({
+            where: { isActive: true },
+            orderBy: [{ priority: 'asc' }, { id: 'asc' }],
+            select: { id: true, label: true, provider: true, model: true, priority: true, baseUrl: true },
+        });
+
+        const nineRouterBase = process.env.NINEROUTER_BASE_URL || '';
+        const nineRouterConfigured = Boolean(nineRouterBase && process.env.NINEROUTER_API_KEY);
+        let nineRouterHost = '';
+        if (nineRouterBase) {
+            try { nineRouterHost = new URL(nineRouterBase).host; } catch { nineRouterHost = nineRouterBase; }
+        }
+
+        const geminiConfigured = Boolean(process.env.GEMINI_API_KEY);
+        const geminiModels = (process.env.GEMINI_CHAT_MODELS || 'gemini-2.5-flash,gemini-3-flash-preview,gemini-3.8-flash')
+            .split(',')
+            .map((m) => m.trim())
+            .filter(Boolean);
+
+        const sources: Array<Record<string, unknown>> = [];
+
+        dbProviders.forEach((p, index) => {
+            sources.push({
+                kind: 'db',
+                order: index + 1,
+                label: p.label,
+                provider: p.provider,
+                model: p.model,
+                note: `Provider DB · prioritas ${p.priority}`,
+            });
+        });
+
+        if (nineRouterConfigured) {
+            sources.push({
+                kind: 'env',
+                order: sources.length + 1,
+                label: '9router (.env)',
+                provider: 'openai-compatible',
+                model: process.env.NINEROUTER_CHAT_MODEL || '(default 9router)',
+                note: nineRouterHost ? `Cadangan .env · ${nineRouterHost}` : 'Cadangan .env',
+            });
+        }
+
+        if (geminiConfigured) {
+            geminiModels.forEach((model) => {
+                sources.push({
+                    kind: 'env',
+                    order: sources.length + 1,
+                    label: 'Gemini (.env)',
+                    provider: 'gemini',
+                    model,
+                    note: 'Cadangan .env · dicoba berurutan',
+                });
+            });
+        }
+
+        res.json({
+            data: {
+                dbProviderCount: dbProviders.length,
+                activeFrom: dbProviders.length > 0 ? 'database' : 'env',
+                nineRouter: { configured: nineRouterConfigured, host: nineRouterHost, model: process.env.NINEROUTER_CHAT_MODEL || null },
+                gemini: { configured: geminiConfigured, models: geminiModels },
+                sources,
+            },
+        });
+    } catch (error) {
+        console.error('[AI] getEffectiveAiConfig error:', error);
+        res.status(500).json({ message: 'Gagal mengambil konfigurasi AI efektif.' });
+    }
+};
+
+/**
  * POST /api/admin/ai/providers   body: { label, provider, baseUrl?, apiKey, model, priority?, maxTokens?, temperature? }
  */
 export const createProvider = async (req: any, res: Response) => {

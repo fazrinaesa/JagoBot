@@ -8,6 +8,21 @@ import CryptoJS from 'crypto-js';
 import prisma from './prisma';
 import { generateEmbedding } from './llm';
 
+/**
+ * Embedding opsional: sinkronisasi sheet tidak boleh gagal hanya karena
+ * layanan embedding bermasalah. Bot menjawab dengan pencocokan kata kunci
+ * (lihat `knowledgeMatch.ts`), jadi vektor tidak lagi wajib.
+ */
+async function safeEmbedding(text: string): Promise<string | null> {
+    try {
+        const vector = await generateEmbedding(text);
+        return `[${vector.join(',')}]`;
+    } catch (error: any) {
+        console.warn('[Sheets] Embedding dilewati (tidak dipakai untuk menjawab):', error?.message || error);
+        return null;
+    }
+}
+
 const ENCRYPTION_KEY = process.env.SHEETS_ENCRYPTION_KEY || 'jagobot-default-key-change-in-production';
 
 // ─── Encryption helpers ───
@@ -159,8 +174,7 @@ export const syncSheetToKnowledgeBase = async (botId: number): Promise<{ rows: n
         // Chunk and embed
         const chunks = chunkText(fullContent, 1000);
         for (const chunk of chunks) {
-            const vector = await generateEmbedding(chunk);
-            const vectorString = `[${vector.join(',')}]`;
+            const vectorString = await safeEmbedding(chunk);
             await prisma.$executeRaw`
                 INSERT INTO "DocumentChunk" ("knowledgeBaseId", "content", "embedding")
                 VALUES (${kb.id}, ${chunk}, ${vectorString})
@@ -197,8 +211,7 @@ export const syncSheetToKnowledgeBase = async (botId: number): Promise<{ rows: n
         // Chunk and embed
         const chunks = chunkText(fullContent, 1000);
         for (const chunk of chunks) {
-            const vector = await generateEmbedding(chunk);
-            const vectorString = `[${vector.join(',')}]`;
+            const vectorString = await safeEmbedding(chunk);
             await prisma.$executeRaw`
                 INSERT INTO "DocumentChunk" ("knowledgeBaseId", "content", "embedding")
                 VALUES (${kb.id}, ${chunk}, ${vectorString})

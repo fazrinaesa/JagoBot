@@ -11,6 +11,7 @@ import {
 } from '../controllers/adminController';
 import {
     listProviders,
+    getEffectiveAiConfig,
     createProvider,
     updateProvider,
     deleteProvider,
@@ -28,6 +29,7 @@ import {
     getUnanswered,
     getAnalyticsOverview,
 } from '../controllers/analyticsController';
+import { adminGetKnowledgeGaps } from '../controllers/knowledgeGapController';
 
 const router = Router();
 
@@ -45,6 +47,7 @@ router.patch('/users/:id/role', updateUserRole);
 router.patch('/users/:id/status', updateUserStatus);
 
 // ─── Konfigurasi AI (Fase 2) ───
+router.get('/ai/effective', getEffectiveAiConfig);
 router.get('/ai/providers', listProviders);
 router.post('/ai/providers', createProvider);
 router.put('/ai/providers/reorder', reorderProviders); // harus di atas '/:id'
@@ -62,5 +65,9 @@ router.get('/api-usage/models', getUsageByModel);
 router.get('/analytics/overview', getAnalyticsOverview);
 router.get('/analytics/top-questions', getTopQuestions);
 router.get('/analytics/unanswered', getUnanswered);
+
+// Celah pengetahuan lintas toko — sumbernya kolom eksplisit ChatLog.answered,
+// bukan tebakan frasa jawaban seperti /analytics/unanswered di atas.
+router.get('/knowledge-gaps', adminGetKnowledgeGaps);
 
 export default router;

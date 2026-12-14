@@ -1,7 +1,14 @@
 import { Request, Response, NextFunction } from 'express';
 import prisma from '../lib/prisma';
+import { getEntitlements } from '../lib/subscriptions';
 
-/** Fail-closed: only a bot owner with a currently active subscription can run chat. */
+/**
+ * Semua gate langganan memakai GABUNGAN paket aktif.
+ * Satu user boleh punya beberapa paket berjalan sekaligus (WhatsApp + Telegram),
+ * dan semuanya dihitung — bukan hanya baris terbaru.
+ */
+
+/** Fail-closed: bot publik hanya boleh melayani bila pemiliknya punya paket berjalan. */
 export const requireActiveBotSubscription = async (req: Request, res: Response, next: NextFunction) => {
     try {
         const botId = Number(req.body?.botId);
@@ -15,17 +22,8 @@ export const requireActiveBotSubscription = async (req: Request, res: Response, 
         });
         if (!bot) return res.status(404).json({ message: 'Bot tidak ditemukan.' });
 
-        const now = new Date();
-        const subscription = await prisma.subscription.findFirst({
-            where: {
-                userId: bot.userId,
-                status: 'active',
-                OR: [{ endDate: null }, { endDate: { gt: now } }],
-            },
-            orderBy: { endDate: 'desc' },
-            select: { id: true, endDate: true, dailyTokenQuota: true, tokensUsedToday: true, lastQuotaReset: true },
-        });
-        if (!subscription) {
+        const entitlements = await getEntitlements(bot.userId);
+        if (!entitlements.hasActive) {
             return res.status(402).json({
                 status: 'subscription_required',
                 message: 'Langganan belum aktif. Selesaikan pembayaran dan tunggu verifikasi sebelum memakai integrasi.',
@@ -33,7 +31,8 @@ export const requireActiveBotSubscription = async (req: Request, res: Response, 
         }
 
         (req as any).botOwnerId = bot.userId;
-        (req as any).subscription = subscription;
+        (req as any).subscription = entitlements.subscriptions[0] ?? null;
+        (req as any).entitlements = entitlements;
         return next();
     } catch (error) {
         console.error('[Subscription] Gate error:', error);
@@ -41,7 +40,7 @@ export const requireActiveBotSubscription = async (req: Request, res: Response, 
     }
 };
 
-/** Authenticated chat must also use a bot owned by the logged-in account. */
+/** Chat dari dashboard: bot harus milik akun ini DAN akun harus punya paket berjalan. */
 export const requireOwnedActiveBotSubscription = async (req: Request, res: Response, next: NextFunction) => {
     try {
         const botId = Number(req.body?.botId);
@@ -56,17 +55,8 @@ export const requireOwnedActiveBotSubscription = async (req: Request, res: Respo
         });
         if (!bot) return res.status(404).json({ message: 'Bot tidak ditemukan atau bukan milik akun Anda.' });
 
-        const now = new Date();
-        const subscription = await prisma.subscription.findFirst({
-            where: {
-                userId,
-                status: 'active',
-                OR: [{ endDate: null }, { endDate: { gt: now } }],
-            },
-            orderBy: { endDate: 'desc' },
-            select: { id: true, endDate: true, dailyTokenQuota: true, tokensUsedToday: true, lastQuotaReset: true },
-        });
-        if (!subscription) {
+        const entitlements = await getEntitlements(userId);
+        if (!entitlements.hasActive) {
             return res.status(402).json({
                 status: 'subscription_required',
                 message: 'Langganan belum aktif. Selesaikan pembayaran dan tunggu verifikasi sebelum memakai bot.',
@@ -74,7 +64,8 @@ export const requireOwnedActiveBotSubscription = async (req: Request, res: Respo
         }
 
         (req as any).botOwnerId = userId;
-        (req as any).subscription = subscription;
+        (req as any).subscription = entitlements.subscriptions[0] ?? null;
+        (req as any).entitlements = entitlements;
         return next();
     } catch (error) {
         console.error('[Subscription] Gate error:', error);
@@ -82,25 +73,18 @@ export const requireOwnedActiveBotSubscription = async (req: Request, res: Respo
     }
 };
 
-/** Require a valid active subscription for authenticated integration management/actions. */
+/** Aksi integrasi yang butuh auth: cukup punya minimal satu paket berjalan. */
 export const requireUserActiveSubscription = async (req: Request, res: Response, next: NextFunction) => {
     try {
         const userId = Number((req as any).user?.userId || (req as any).user?.id);
-        const now = new Date();
-        const subscription = await prisma.subscription.findFirst({
-            where: {
-                userId,
-                status: 'active',
-                OR: [{ endDate: null }, { endDate: { gt: now } }],
-            },
-            select: { id: true },
-        });
-        if (!subscription) {
+        const entitlements = await getEntitlements(userId);
+        if (!entitlements.hasActive) {
             return res.status(402).json({
                 status: 'subscription_required',
                 message: 'Langganan belum aktif. Selesaikan pembayaran dan tunggu verifikasi sebelum memakai integrasi.',
             });
         }
+        (req as any).entitlements = entitlements;
         return next();
     } catch (error) {
         console.error('[Subscription] Gate error:', error);

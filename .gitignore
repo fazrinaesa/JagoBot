@@ -19,3 +19,6 @@ jagobot-backend/uploads/
 # URL Postgres produksi (dibuat di server, jangan di-commit)
 .pgurl
 .env.production.local
+
+# Cadangan lokal (dump DB berisi data pengguna asli) — jangan masuk repo
+.hermes/

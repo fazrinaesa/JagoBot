@@ -111,8 +111,14 @@ export const getTopQuestions = async (req: any, res: Response) => {
 /**
  * GET /api/admin/analytics/unanswered?days=30&limit=20
  *
- * Mendeteksi pertanyaan yang jawabannya kosong / mengandung pola
- * "belum memiliki informasi" — indikasi Knowledge Base kurang lengkap.
+ * CATATAN: endpoint ini adalah cara LAMA — kegagalan ditebak dari frasa yang
+ * kebetulan dipakai LLM, sehingga rapuh (model ganti gaya bahasa → dashboard
+ * kosong padahal bot memang gagal). Dipertahankan hanya untuk kompatibilitas
+ * halaman Analitik Global.
+ *
+ * Sumber yang benar adalah `ChatLog.answered = false` yang ditulis kode:
+ *   - GET /api/knowledge/gaps          (UMKM)
+ *   - GET /api/admin/knowledge-gaps    (SUPER_ADMIN, lintas toko)
  */
 export const getUnanswered = async (req: any, res: Response) => {
     try {

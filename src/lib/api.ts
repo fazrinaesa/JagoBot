@@ -181,6 +181,10 @@ export const getMySubscription = () => {
     return api.get('/payment/subscription');
 };
 
+export const getMySubscriptions = () => {
+    return api.get('/payment/subscriptions');
+};
+
 export const getMyPaymentProofs = () => {
     return api.get('/payment/proofs');
 };
@@ -228,6 +232,10 @@ export interface AiProvider {
 }
 
 export const adminGetAiProviders = () => api.get('/admin/ai/providers');
+
+export const adminGetAiEffective = () => {
+    return api.get('/admin/ai/effective');
+};
 
 export const adminCreateAiProvider = (payload: {
     label: string;
@@ -341,5 +349,79 @@ export const adminUpdateUserStatus = (id: number, isActive: boolean) =>
 export const getTelegramConnection = (botId: number) => api.get(`/telegram/connections/${botId}`);
 export const connectTelegram = (botId: number, token: string) => api.post('/telegram/connections', { botId, token });
 export const disconnectTelegram = (botId: number) => api.delete(`/telegram/connections/${botId}`);
+
+/* ─────────────────────────────────────────────────────────────
+ * Celah Pengetahuan — pertanyaan yang gagal dijawab bot.
+ *
+ * Sumbernya kolom eksplisit ChatLog.answered (bukan tebakan frasa),
+ * jadi angkanya bisa dipercaya untuk memutuskan knowledge mana yang
+ * perlu dilengkapi.
+ * ───────────────────────────────────────────────────────────── */
+
+export interface KnowledgeGapReason {
+    code: string;
+    label: string;
+    count?: number;
+}
+
+export interface KnowledgeGapQuestion {
+    key: string;
+    question: string;
+    count: number;
+    firstAskedAt: string;
+    lastAskedAt: string;
+    variants: string[];
+    reasons: KnowledgeGapReason[];
+    channels: string[];
+    stores: string[];
+    botCount: number;
+    lastChatLogId: number;
+    lastConversationId: number | null;
+    avgMatchScore: number | null;
+}
+
+export interface KnowledgeGapReport {
+    range: { from: string; to: string; days: number };
+    totals: {
+        failed: number;
+        uniqueTopics: number;
+        perDayAverage: number;
+        repeatedTopics: number;
+    };
+    byReason: KnowledgeGapReason[];
+    byChannel: Array<{ name: string; count: number }>;
+    byDay: Array<{ date: string; count: number }>;
+    questions: KnowledgeGapQuestion[];
+    generatedAt: string;
+}
+
+export const getKnowledgeGaps = (params?: { botId?: number; days?: number; search?: string }) => {
+    const q = new URLSearchParams();
+    if (params?.botId) q.set('botId', String(params.botId));
+    if (params?.days) q.set('days', String(params.days));
+    if (params?.search) q.set('search', params.search);
+    const qs = q.toString();
+    return api.get<{ data: KnowledgeGapReport }>(`/knowledge/gaps${qs ? `?${qs}` : ''}`);
+};
+
+export const getKnowledgeGapSummary = (days = 30) =>
+    api.get<{
+        data: {
+            failed: number;
+            uniqueTopics: number;
+            repeatedTopics: number;
+            days: number;
+            topQuestions: Array<{ question: string; count: number }>;
+        };
+    }>(`/knowledge/gaps/summary?days=${days}`);
+
+export const adminGetKnowledgeGaps = (params?: { botId?: number; days?: number; search?: string }) => {
+    const q = new URLSearchParams();
+    if (params?.botId) q.set('botId', String(params.botId));
+    if (params?.days) q.set('days', String(params.days));
+    if (params?.search) q.set('search', params.search);
+    const qs = q.toString();
+    return api.get<{ data: KnowledgeGapReport }>(`/admin/knowledge-gaps${qs ? `?${qs}` : ''}`);
+};
 
 export default api;

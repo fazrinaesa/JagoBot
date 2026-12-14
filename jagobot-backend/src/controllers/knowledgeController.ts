@@ -8,6 +8,29 @@ import pdf from 'pdf-parse-fork';
 import mammoth from 'mammoth';
 import { generateEmbedding } from '../lib/llm';
 
+/**
+ * Embedding kini OPSIONAL.
+ *
+ * JagoBot tidak lagi memakai RAG/vector search untuk menjawab — pengetahuan
+ * dicocokkan dengan kata kunci (lihat `lib/knowledgeMatch.ts`). Karena itu
+ * kegagalan embedding TIDAK BOLEH menggagalkan unggahan dokumen: dulu satu
+ * error dari layanan embedding membuat seluruh unggahan balas 500 padahal
+ * teksnya sudah berhasil diekstrak.
+ *
+ * Fungsi ini mengembalikan literal vektor, atau null bila gagal. Baris chunk
+ * tetap disimpan (kolom `embedding` nullable) sehingga pencocokan kata kunci
+ * tetap bekerja.
+ */
+async function safeEmbedding(text: string): Promise<string | null> {
+    try {
+        const vector = await generateEmbedding(text);
+        return `[${vector.join(',')}]`;
+    } catch (error: any) {
+        console.warn('[Knowledge] Embedding dilewati (tidak dipakai untuk menjawab):', error?.message || error);
+        return null;
+    }
+}
+
 // ✅ FUNGSI BARU: ekstrak teks berdasarkan tipe file
 const extractText = async (filePath: string, originalName: string): Promise<string> => {
     const ext = path.extname(originalName).toLowerCase();
@@ -99,14 +122,18 @@ export const ingestPDF = async (req: Request, res: Response) => {
             update: {
                 file_path: "cloud-upload",
                 status: "ready",
-                tipe_sumber: "file"
+                tipe_sumber: "file",
+                // Teks hasil ekstraksi WAJIB disimpan: inilah bahan pencocokan
+                // kata kunci saat bot menjawab (tanpa RAG/embedding).
+                isi_teks: fullText
             },
             create: {
                 botId: parsedBotId,
                 nama_sumber: file.originalname,
                 file_path: "cloud-upload",
                 status: "ready",
-                tipe_sumber: "file"
+                tipe_sumber: "file",
+                isi_teks: fullText
             }
         });
 
@@ -115,8 +142,7 @@ export const ingestPDF = async (req: Request, res: Response) => {
         });
 
         for (const chunkContent of chunks) {
-            const vector = await generateEmbedding(chunkContent);
-            const vectorString = `[${vector.join(',')}]`;
+            const vectorString = await safeEmbedding(chunkContent);
 
             await prisma.$executeRaw`
                 INSERT INTO "DocumentChunk" ("knowledgeBaseId", "content", "embedding")
@@ -216,8 +242,7 @@ export const ingestManualText = async (req: any, res: any) => {
 
         // 4. Generate Embedding dan Simpan ke DocumentChunk (Sequential)
         for (const chunkContent of chunks) {
-            const vector = await generateEmbedding(chunkContent);
-            const vectorString = `[${vector.join(',')}]`;
+            const vectorString = await safeEmbedding(chunkContent);
 
             await prisma.$executeRaw`
                 INSERT INTO "DocumentChunk" ("knowledgeBaseId", "content", "embedding")
@@ -327,8 +352,7 @@ export const updateKnowledgeBase = async (req: Request, res: Response) => {
 
         // 4. Simpan chunk baru dengan embedding (Sequential)
         for (const chunkContent of chunks) {
-            const vector = await generateEmbedding(chunkContent);
-            const vectorString = `[${vector.join(',')}]`;
+            const vectorString = await safeEmbedding(chunkContent);
 
             await prisma.$executeRaw`
                 INSERT INTO "DocumentChunk" ("knowledgeBaseId", "content", "embedding")

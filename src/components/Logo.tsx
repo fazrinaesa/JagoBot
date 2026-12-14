@@ -18,11 +18,11 @@ export const Logo = ({
       <div className={cn(
         "flex items-center justify-center transition-all p-0 bg-transparent"
       )}>
-        <img 
-          src="/Logo_JagoAI.png" 
-          alt="JagoAI Logo"
-          style={{ width: iconSize, height: iconSize, minWidth: iconSize, minHeight: iconSize }}
-          className="object-contain"
+        <img
+          src="/logo-jagobot.png"
+          alt="JagoBot"
+          style={{ height: iconSize, width: "auto", maxWidth: iconSize * 4 }}
+          className="object-contain bg-transparent"
         />
       </div>
 

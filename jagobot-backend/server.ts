@@ -87,11 +87,37 @@ app.listen(PORT, () => {
     }
 });
 
+// Error handler: ubah kegagalan upload (multer) menjadi 4xx yang jelas,
+// bukan 500 generik yang membingungkan pengguna.
+app.use((err: any, _req: any, res: any, next: any) => {
+    if (!err) return next();
+    if (err.code === 'LIMIT_FILE_SIZE') {
+        return res.status(413).json({ message: 'Ukuran file terlalu besar. Maksimal 5MB.' });
+    }
+    if (err.code === 'LIMIT_UNEXPECTED_FILE') {
+        return res.status(400).json({ message: 'Field upload tidak sesuai. Gunakan field "proof".' });
+    }
+    if (typeof err.message === 'string' && err.message.includes('Format tidak didukung')) {
+        return res.status(400).json({ message: err.message });
+    }
+    return next(err);
+});
+
 // Produksi: sajikan hasil build frontend dari folder dist di root repo (satu domain).
 // Didaftarkan setelah API agar /api/* tidak tertangkap fallback SPA.
 const frontendDist = path.join(__dirname, '../dist');
 if (fs.existsSync(path.join(frontendDist, 'index.html'))) {
-    app.use(express.static(frontendDist));
+    app.use(
+        express.static(frontendDist, {
+            // index.html tidak boleh di-cache: kalau hash aset berubah, browser
+            // harus mengambil HTML baru agar tidak meminta CSS/JS yang sudah hilang.
+            setHeaders: (res, filePath) => {
+                if (filePath.endsWith('index.html')) {
+                    res.setHeader('Cache-Control', 'no-store, must-revalidate');
+                }
+            },
+        })
+    );
     app.get(/^\/(?!api\/).*/, (req, res) => {
         // Jangan kirim index.html untuk berkas statis yang tidak ada.
         // Kalau HTML dilayani sebagai .js, browser gagal parse dan halaman

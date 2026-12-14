@@ -20,7 +20,8 @@ import {
   Cpu,
   Activity,
   MessageCircleQuestion,
-  Users
+  Users,
+  MessageSquareWarning,
 } from "lucide-react";
 import { getUserBots, createProject, getChatLogs, adminGetPlatformNotifications } from "../lib/api";
 import { readNotificationSettings, notificationSettingsEvent } from "../lib/notificationSettings";
@@ -272,10 +273,12 @@ export const DashboardLayout = ({ children }: { children: React.ReactNode }) => 
         { icon: Cpu, label: "Konfigurasi AI", href: "/dashboard/admin/ai-config" },
         { icon: Activity, label: "Monitoring API", href: "/dashboard/admin/api-usage" },
         { icon: MessageCircleQuestion, label: "Analitik Global", href: "/dashboard/admin/questions" },
+        { icon: MessageSquareWarning, label: "Celah Pengetahuan", href: "/dashboard/gaps" },
       ]
     : [
         { icon: LayoutDashboard, label: "Dashboard", href: "/dashboard" },
         { icon: Database, label: "Knowledge Base", href: "/dashboard/knowledge" },
+        { icon: MessageSquareWarning, label: "Celah Pengetahuan", href: "/dashboard/gaps" },
         { icon: Bot, label: "Profil Bot", href: "/dashboard/personality" },
         { icon: MessageSquare, label: "Playground", href: "/dashboard/playground" },
         { icon: Settings, label: "Integrasi", href: "/dashboard/integration" },
@@ -294,6 +297,7 @@ export const DashboardLayout = ({ children }: { children: React.ReactNode }) => 
     "/dashboard/api": { title: "Manajemen API", subtitle: "Kelola kunci API untuk integrasi eksternal" },
     "/dashboard/analytics": { title: "Analitik", subtitle: "Pantau performa chatbot Anda" },
     "/dashboard/payment": { title: "Pembayaran", subtitle: "Kelola paket & langganan Anda" },
+    "/dashboard/gaps": { title: "Celah Pengetahuan", subtitle: "Pertanyaan yang belum bisa dijawab bot" },
   };
   const currentMeta = pageMeta[location.pathname] || {
     title: allMenuItems.find((item) => item.href === location.pathname)?.label || "Dashboard",

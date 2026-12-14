@@ -1,8 +1,20 @@
 import { Router } from 'express';
 import { ingestPDF, getKnowledgeBaseList, deleteKnowledgeBase, ingestManualText, getKnowledgeBaseById, updateKnowledgeBase } from '../controllers/knowledgeController';
+import {
+    getKnowledgeGaps,
+    getKnowledgeGapSummary,
+    exportKnowledgeGaps,
+} from '../controllers/knowledgeGapController';
+import { verifyToken } from '../middleware/authMiddleware';
 import { upload } from '../middleware/upload';
 
 const router = Router();
+
+// ─── Celah Pengetahuan (pertanyaan yang gagal dijawab bot) ───────────────────
+// Didaftarkan SEBELUM route `/:id` agar "gaps" tidak dianggap sebagai id numerik.
+router.get('/gaps', verifyToken, getKnowledgeGaps);
+router.get('/gaps/summary', verifyToken, getKnowledgeGapSummary);
+router.get('/gaps/export', verifyToken, exportKnowledgeGaps);
 
 // 1. Upload file (PDF/DOCX) dan proses ke Vector DB
 router.post('/upload', upload.single('file'), ingestPDF);

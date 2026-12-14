@@ -15,6 +15,11 @@ export default defineConfig(({mode}) => {
         '@': path.resolve(__dirname, '.'),
       },
     },
+    build: {
+      // Jangan hapus aset lama: HTML yang masih tersimpan di cache browser
+      // tetap bisa memuat CSS/JS dengan hash lama, bukan 404 text/plain.
+      emptyOutDir: false,
+    },
     server: {
       hmr: process.env.DISABLE_HMR !== 'true',
       // ✅ Tambah proxy ini

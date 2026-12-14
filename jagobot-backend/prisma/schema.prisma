@@ -39,6 +39,7 @@ model Bot {
   knowledgeBases  KnowledgeBase[]
   sheetsConnections GoogleSheetsConnection[]
   telegramConnection TelegramConnection?
+  conversations   Conversation[]
 }
 
 model KnowledgeBase {
@@ -74,6 +75,59 @@ model ChatLog {
   response_time_ms Int?     // Waktu respon AI dalam milidetik (nullable untuk data lama)
   tokenCount       Int?     // Token usage for this chat (for quota metering)
   bot              Bot      @relation(fields: [botId], references: [id])
+
+  // ─── Penanda kualitas jawaban (aditif) ───────────────────────────────────
+  // Sebelumnya "bot gagal menjawab" hanya ditebak dari frasa yang kebetulan
+  // dipakai LLM. Sekarang kode mencatatnya secara eksplisit supaya dashboard
+  // celah pengetahuan bisa diandalkan.
+  //
+  // Nilai `answerSource`:
+  //   "knowledge" — dijawab dari pengetahuan UMKM yang cocok
+  //   "greeting"  — sapaan/terima kasih, memang tidak perlu pengetahuan
+  //   "fallback"  — tidak ada pengetahuan yang cocok / jawaban ditolak guard
+  //   "error"     — LLM gagal dipanggil
+  // Baris lama: NULL = belum pernah dinilai (tidak dihitung sebagai gagal).
+  answerSource     String?
+  /// true = pertanyaan benar-benar terjawab. false = masuk daftar celah.
+  answered         Boolean?
+  /// Alasan gagal, untuk memilah penyebab di dashboard.
+  /// "no_knowledge" | "low_relevance" | "garbled_answer" | "llm_error" | "empty_knowledge"
+  failReason       String?
+  /// Entri pengetahuan yang dipakai menjawab (null bila tidak ada yang cocok).
+  matchedKnowledgeId Int?
+  matchedKnowledgeTitle String?
+  /// Skor kecocokan 0..100 — makin kecil makin tipis dasarnya.
+  matchScore       Int?
+  /// Percakapan induk (multi-turn). Null untuk baris lama.
+  conversationId   Int?
+  conversation     Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  /// Nama kanal asal pesan: "playground" | "widget" | "telegram" | "whatsapp"
+  channel          String?
+
+  @@index([botId, answered, createdAt])
+  @@index([conversationId])
+}
+
+/// Percakapan multi-turn.
+///
+/// Tanpa tabel ini, setiap pesan berdiri sendiri: pertanyaan lanjutan seperti
+/// "kalau yang itu berapa?" tidak punya rujukan, dan "pertanyaan gagal" hanya
+/// berupa potongan terpisah yang sulit ditindaklanjuti UMKM.
+model Conversation {
+  id          Int      @id @default(autoincrement())
+  botId       Int
+  /// Identitas pelanggan dari widget/kanal. Dipakai melanjutkan percakapan
+  /// yang sama saat pelanggan mengirim pesan berikutnya.
+  sessionKey  String
+  customerName String?
+  channel     String   @default("widget")
+  createdAt   DateTime @default(now())
+  lastMessageAt DateTime @default(now())
+  bot         Bot      @relation(fields: [botId], references: [id], onDelete: Cascade)
+  chatLogs    ChatLog[]
+
+  @@index([botId, sessionKey])
+  @@index([botId, lastMessageAt])
 }
 
 // ─── PAYMENT & SUBSCRIPTION MODELS ───

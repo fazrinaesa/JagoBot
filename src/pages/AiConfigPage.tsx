@@ -10,10 +10,12 @@ import {
   XCircle,
   ShieldCheck,
   Server,
+  Bot,
 } from "lucide-react";
 import {
   AiProvider,
   adminGetAiProviders,
+  adminGetAiEffective,
   adminCreateAiProvider,
   adminUpdateAiProvider,
   adminDeleteAiProvider,
@@ -49,11 +51,13 @@ export const AiConfigPage: React.FC = () => {
   const [form, setForm] = useState({ ...emptyForm });
   const [testingId, setTestingId] = useState<number | null>(null);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [effective, setEffective] = useState<any>(null);
 
   const load = async () => {
     try {
-      const res = await adminGetAiProviders();
+      const [res, effRes] = await Promise.all([adminGetAiProviders(), adminGetAiEffective()]);
       setProviders(res.data.data || []);
+      setEffective(effRes.data.data || null);
       setLastUpdated(new Date());
       setError(null);
     } catch (e: any) {
@@ -227,6 +231,59 @@ export const AiConfigPage: React.FC = () => {
           </div>
         </div>
       </Card>
+
+      {/* Model yang benar-benar dipakai (termasuk cadangan .env) */}
+      {effective && (
+        <Card className="p-4">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Bot className="h-4 w-4 text-accent-violet" />
+              <h3 className="font-display text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                Model yang sedang dipakai
+              </h3>
+            </div>
+            <Badge variant={effective.activeFrom === "database" ? "success" : "neutral"} dot>
+              {effective.activeFrom === "database" ? "Dari database" : "Dari .env (cadangan)"}
+            </Badge>
+          </div>
+
+          {effective.dbProviderCount === 0 && (
+            <p className="mb-3 rounded-xl border border-accent-blue/20 bg-accent-blue/5 p-3 text-xs leading-relaxed text-accent-blue dark:text-accent-blue-light">
+              Daftar provider di bawah masih kosong, tetapi chat tetap berjalan memakai konfigurasi
+              cadangan dari <code>.env</code>. Tambahkan provider hanya jika ingin mengganti model
+              atau mengatur urutan rolling sendiri.
+            </p>
+          )}
+
+          {(effective.sources || []).length === 0 ? (
+            <p className="text-xs text-neutral-500 dark:text-neutral-400">
+              Tidak ada sumber model yang terdeteksi. Periksa GEMINI_API_KEY / NINEROUTER_* pada .env.
+            </p>
+          ) : (
+            <ol className="space-y-2">
+              {(effective.sources || []).map((s: any) => (
+                <li
+                  key={`${s.kind}-${s.order}-${s.model}`}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-subtle bg-neutral-50/60 px-3 py-2 dark:border-neutral-800 dark:bg-neutral-800/40"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-white text-[11px] font-bold text-neutral-500 ring-1 ring-inset ring-neutral-200 dark:bg-neutral-900 dark:text-neutral-300 dark:ring-neutral-700">
+                      {s.order}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-semibold text-neutral-800 dark:text-neutral-100">{s.label}</p>
+                      <p className="truncate text-[11px] text-neutral-400">{s.note}</p>
+                    </div>
+                  </div>
+                  <code className="rounded-lg bg-white px-2 py-1 text-[11px] font-medium text-neutral-600 ring-1 ring-inset ring-neutral-200 dark:bg-neutral-900 dark:text-neutral-300 dark:ring-neutral-700">
+                    {s.model}
+                  </code>
+                </li>
+              ))}
+            </ol>
+          )}
+        </Card>
+      )}
 
       {/* Form tambah/edit */}
       {showForm && (

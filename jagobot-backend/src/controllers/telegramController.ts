@@ -11,6 +11,9 @@ const decryptTelegramSecret = (value: string) => CryptoJS.AES.decrypt(value, tel
 import { generateEmbedding, generateChatCompletion } from '../lib/llm';
 import { DEFAULT_INSTRUCTIONS } from '../lib/jagobotPersona';
 import { estimateTokens, logApiUsage } from '../lib/usageLog';
+import { getEntitlements } from '../lib/subscriptions';
+import { recordTokenUsage } from '../middleware/quotaMiddleware';
+import { runChatTurn } from '../lib/chatEngine';
 
 const api = (token: string, method: string) => `https://api.telegram.org/bot${token}/${method}`;
 const webhookBase = () => process.env.TELEGRAM_WEBHOOK_BASE_URL?.replace(/\/$/, '');
@@ -29,17 +32,10 @@ async function telegramCall(token: string, method: string, body?: unknown) {
   return data.result;
 }
 
+/** Paket dianggap mendukung Telegram bila ADA paket berjalan yang memuat kanal itu. */
 async function requireTelegramPlan(userId: number) {
-  const now = new Date();
-  return prisma.subscription.findFirst({
-    where: {
-      userId,
-      status: 'active',
-      planType: { in: ['telegram', 'whatsapp+telegram'] },
-      OR: [{ endDate: null }, { endDate: { gt: now } }],
-    },
-    orderBy: { endDate: 'desc' },
-  });
+  const entitlements = await getEntitlements(userId);
+  return entitlements.hasActive && entitlements.channels.includes('telegram') ? entitlements : null;
 }
 
 export const getTelegramConnection = async (req: Request, res: Response) => {
@@ -169,41 +165,29 @@ async function processTelegramMessage(connection: any, message: any) {
     if (command === '/start') { await sendTelegramTextChunked(token, message.chat.id, `Halo! Saya ${connection.bot.nama_bot}. Silakan kirim pertanyaan Anda.`, message.message_id); return; }
     if (command === '/help' || command === '/bantuan') { await sendTelegramTextChunked(token, message.chat.id, 'Kirim pertanyaan Anda untuk mendapatkan bantuan dari bot. Ketik /cs untuk meminta bantuan customer service.', message.message_id); return; }
     if (command === '/cs' || command === '/agent' || command === '/human') { await sendTelegramTextChunked(token, message.chat.id, 'Layanan customer service belum terhubung ke inbox JagoBot. Silakan hubungi pengelola toko melalui kanal kontak yang tersedia.', message.message_id); return; }
-    const sub = await requireTelegramPlan(connection.bot.userId);
-    if (!sub) return;
-    const current = await prisma.subscription.findUnique({ where: { id: sub.id } });
-    if (!current) return;
-    const now = new Date();
-    const used = current.lastQuotaReset.toDateString() === now.toDateString() ? current.tokensUsedToday : 0;
-    if (used >= current.dailyTokenQuota) {
+    const entitlements = await requireTelegramPlan(connection.bot.userId);
+    if (!entitlements) return;
+    const used = entitlements.tokensUsedToday;
+    if (entitlements.dailyTokenQuota > 0 && used >= entitlements.dailyTokenQuota) {
       await sendTelegramTextChunked(token, message.chat.id, 'Kuota bot hari ini sudah habis. Silakan coba lagi besok.', message.message_id);
       return;
     }
-    const knowledgeBases = await prisma.knowledgeBase.findMany({ where: { botId: connection.botId, status: 'ready' } });
-    let contextText = '';
-    if (knowledgeBases.length) {
-      const queryVector = await generateEmbedding(message.text);
-      // Literal string agar cocok dengan kolom TEXT (tanpa pgvector).
-      const queryVectorLiteral = `[${queryVector.join(',')}]`;
-      const matches: any[] = [];
-      for (const kb of knowledgeBases) {
-        const rows: any = await prisma.$queryRaw`
-          SELECT content, similarity
-          FROM match_document_chunks(${queryVectorLiteral}, ${0.2}::float8, ${5}::int, ${kb.id}::bigint)
-        `;
-        matches.push(...rows);
-      }
-      matches.sort((a, b) => b.similarity - a.similarity);
-      contextText = matches.slice(0, 5).map((row) => row.content).join('\n\n');
-    }
-    const prompt = `SISTEM / IDENTITAS:\nAnda adalah ${connection.bot.nama_bot}, asisten cerdas untuk UMKM.\nGaya bahasa: ${connection.bot.personality || 'Ramah'}.\nInstruksi khusus: ${connection.bot.instructions?.trim() || DEFAULT_INSTRUCTIONS}.\n\nREFERENSI UTAMA:\n${contextText || 'Tidak ada dokumen spesifik yang ditemukan di database.'}\n\nJangan mengarang informasi di luar referensi. Jika informasi tidak tersedia, sampaikan bahwa Anda belum memiliki informasi tersebut.`;
-    const started = Date.now();
-    const reply = await generateChatCompletion({ messages: [{ role: 'system', content: prompt }, { role: 'user', content: message.text }], temperature: 0.4 });
-    const tokenCount = estimateTokens(message.text) + estimateTokens(reply);
-    await prisma.chatLog.create({ data: { botId: connection.botId, platform: 'telegram', userMessage: message.text, aiResponse: reply, response_time_ms: Date.now() - started, tokenCount } });
-    await prisma.subscription.update({ where: { id: sub.id }, data: { tokensUsedToday: used + tokenCount, lastQuotaReset: now } });
-    logApiUsage({ userId: connection.bot.userId, botId: connection.botId, endpoint: '/api/telegram/webhook', promptTokens: estimateTokens(message.text), completionTokens: estimateTokens(reply), statusCode: 200, latencyMs: Date.now() - started });
-    await sendTelegramTextChunked(token, message.chat.id, reply, message.message_id);
+
+    // Satu mesin jawaban untuk semua kanal: playground, widget, dan Telegram.
+    // Penanda kualitas jawaban (answered/failReason) ikut tercatat sehingga
+    // pertanyaan yang gagal di Telegram juga muncul di dashboard celah pengetahuan.
+    const turn = await runChatTurn({
+      botId: connection.botId,
+      message: String(message.text),
+      sessionKey: `telegram-${message.chat.id}`,
+      customerName: message.from?.first_name || null,
+      channel: 'telegram',
+    });
+
+    const tokenCount = estimateTokens(message.text) + estimateTokens(turn.reply);
+    await recordTokenUsage(connection.bot.userId, tokenCount);
+    logApiUsage({ userId: connection.bot.userId, botId: connection.botId, endpoint: '/api/telegram/webhook', promptTokens: estimateTokens(message.text), completionTokens: estimateTokens(turn.reply), statusCode: 200, latencyMs: turn.responseTimeMs });
+    await sendTelegramTextChunked(token, message.chat.id, turn.reply, message.message_id);
   } catch (error: any) {
     console.error('[Telegram] Message processing failed:', error?.message || 'unknown error');
     try { await sendTelegramTextChunked(decryptTelegramSecret(connection.botTokenEnc), message.chat.id, 'Maaf, bot sedang mengalami kendala. Silakan coba lagi.'); } catch { /* Telegram unavailable */ }

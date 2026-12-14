@@ -14,6 +14,8 @@ interface FloatingKnowledgePanelProps {
   activeBotId: number | null;
   onUploadSuccess: () => void;
   isLoading: boolean;
+  /** Judul yang langsung terisi — dipakai tombol "Lengkapi" dari halaman Celah Pengetahuan. */
+  initialTitle?: string;
 }
 
 export const FloatingKnowledgePanel = ({
@@ -25,6 +27,7 @@ export const FloatingKnowledgePanel = ({
   activeBotId,
   onUploadSuccess,
   isLoading,
+  initialTitle,
 }: FloatingKnowledgePanelProps) => {
   const [manualText, setManualText] = useState("");
   const [editingTitle, setEditingTitle] = useState("");
@@ -32,6 +35,18 @@ export const FloatingKnowledgePanel = ({
   const [editingId, setEditingId] = useState<number | null>(null);
   const [uploadLoading, setUploadLoading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  /**
+   * Judul dari halaman Celah Pengetahuan: begitu panel dibuka, kolom judul
+   * sudah berisi pertanyaan yang gagal dijawab. UMKM tinggal menulis
+   * jawabannya — tidak perlu menyalin pertanyaan manual.
+   */
+  React.useEffect(() => {
+    if (isOpen && initialTitle && !editingTitle && !manualText) {
+      setEditingTitle(initialTitle);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, initialTitle]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

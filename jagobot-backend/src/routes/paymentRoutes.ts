@@ -4,6 +4,7 @@ import { requireSuperAdmin } from '../middleware/rbacMiddleware';
 import { uploadProof } from '../middleware/upload';
 import {
     getMySubscription,
+    getMySubscriptions,
     submitPaymentProof,
     getMyPaymentProofs,
     checkTokenQuota,
@@ -16,6 +17,8 @@ const router = Router();
 
 // ─── User routes (require auth) ───
 router.get('/subscription', verifyToken, getMySubscription);
+// Daftar lengkap: aktif / terjadwal / menunggu verifikasi / riwayat
+router.get('/subscriptions', verifyToken, getMySubscriptions);
 router.get('/proofs', verifyToken, getMyPaymentProofs);
 router.get('/quota', verifyToken, checkTokenQuota);
 router.post('/submit', verifyToken, uploadProof, submitPaymentProof);

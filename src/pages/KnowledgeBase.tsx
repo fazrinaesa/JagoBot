@@ -1,5 +1,6 @@
-import { Upload, FileText, Trash2, Pencil, X, Database, CheckCircle2, Clock, BookOpen, CloudUpload, ArrowRight, PenLine } from "lucide-react";
+import { FileText, Trash2, Pencil, X, Database, CheckCircle2, Clock, BookOpen, CloudUpload, ArrowRight, PenLine } from "lucide-react";
 import React, { useState, useEffect } from "react";
+import { useSearchParams } from "react-router-dom";
 import { motion } from "motion/react";
 import api, { getKnowledgeBaseList } from "../lib/api";
 import { cn } from "../lib/utils";
@@ -13,6 +14,25 @@ export const KnowledgeBase = () => {
   const [isPanelOpen, setIsPanelOpen] = useState(false);
   const [isPanelMinimized, setIsPanelMinimized] = useState(false);
   const [editingFile, setEditingFile] = useState<any | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  /**
+   * Dipakai tombol "Lengkapi" dari halaman Celah Pengetahuan:
+   * /dashboard/knowledge?addTitle=<pertanyaan>. Panel langsung terbuka
+   * dengan judul terisi, lalu parameter dibersihkan dari URL.
+   */
+  const [prefillTitle, setPrefillTitle] = useState<string>("");
+
+  useEffect(() => {
+    const addTitle = searchParams.get("addTitle");
+    if (!addTitle) return;
+    setPrefillTitle(addTitle);
+    setIsPanelOpen(true);
+    setIsPanelMinimized(false);
+    const next = new URLSearchParams(searchParams);
+    next.delete("addTitle");
+    setSearchParams(next, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
 
   const fetchInitialData = async () => {
     try {
@@ -79,11 +99,6 @@ export const KnowledgeBase = () => {
       <PageHeader
         title="Knowledge Base"
         description="Latih bot Anda dengan dokumen dan informasi spesifik toko."
-        actions={
-          <Button onClick={handleOpenPanel}>
-            <Upload className="h-4 w-4" /> Tambah Pengetahuan
-          </Button>
-        }
       />
 
       {/* ── Area tambah dokumen: dua jalur yang intuitif ── */}
@@ -215,7 +230,7 @@ export const KnowledgeBase = () => {
               <EmptyState
                 icon={Database}
                 title="Belum ada basis pengetahuan terdaftar"
-                description='Mulai dengan mengklik tombol "Tambah Pengetahuan" di atas.'
+                description='Mulai dengan memilih "Unggah Dokumen" atau "Tulis Informasi Manual" di atas.'
                 className="py-12"
               />
             )}
@@ -235,11 +250,15 @@ export const KnowledgeBase = () => {
             </div>
             <p className="text-xs leading-relaxed text-neutral-500 dark:text-neutral-400">
               Gunakan fitur ini untuk melatih bot Anda dengan data spesifik toko Anda. Bot akan
-              memberikan jawaban berdasarkan informasi yang Anda berikan di sini. Klik tombol{" "}
+              memberikan jawaban berdasarkan informasi yang Anda berikan di sini. Pilih kartu{" "}
               <strong className="font-semibold text-neutral-700 dark:text-neutral-200">
-                "Tambah Pengetahuan"
+                "Unggah Dokumen"
               </strong>{" "}
-              untuk mulai mengunggah dokumen atau menulis informasi manual.
+              atau{" "}
+              <strong className="font-semibold text-neutral-700 dark:text-neutral-200">
+                "Tulis Informasi Manual"
+              </strong>{" "}
+              di atas untuk mulai.
             </p>
           </Card>
 
@@ -344,6 +363,7 @@ export const KnowledgeBase = () => {
         activeBotId={activeBotId}
         onUploadSuccess={fetchInitialData}
         isLoading={isLoading}
+        initialTitle={prefillTitle}
       />
     </div>
   );

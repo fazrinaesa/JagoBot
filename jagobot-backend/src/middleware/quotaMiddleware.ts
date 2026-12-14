@@ -1,88 +1,69 @@
 import { Request, Response, NextFunction } from 'express';
 import prisma from '../lib/prisma';
+import { getRunningSubscriptions, resetDailyCountersIfNeeded } from '../lib/subscriptions';
 
 /**
- * Middleware: enforce token quota before processing chat.
- * 
- * Flow:
- * 1. Check if user has active subscription
- * 2. If yes, check if daily quota exceeded
- * 3. If exceeded, reject with 429
- * 4. If not, allow through — token count will be updated AFTER the LLM call
+ * Middleware kuota token.
+ *
+ * Kuota harian user = JUMLAH kuota semua paket yang sedang berjalan.
+ * Pemakaian dicatat ke paket yang paling cepat berakhir supaya sisa paket
+ * lain tidak "hilang" saat user punya lebih dari satu langganan.
  */
 export const enforceTokenQuota = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        const userId = (req as any).user?.id || (req as any).user?.userId;
-        if (!userId) return next(); // No user context, skip (public endpoints)
-
-        const subscription = await prisma.subscription.findFirst({
-            where: { userId: Number(userId), status: 'active' }
-        });
-
-        if (!subscription) {
-            // No active subscription — allow but with no quota tracking
-            // In production, you might want to block non-subscribed users
-            return next();
+        const userId = (req as any).user?.id || (req as any).user?.userId || (req as any).botOwnerId;
+        if (!userId) {
+            return res.status(402).json({ status: 'subscription_required', message: 'Langganan aktif diperlukan.' });
         }
 
-        // Reset daily counter if new day
-        const now = new Date();
-        const lastReset = subscription.lastQuotaReset;
-        const isNewDay = now.toDateString() !== lastReset.toDateString();
-
-        if (isNewDay) {
-            await prisma.subscription.update({
-                where: { id: subscription.id },
-                data: { tokensUsedToday: 0, lastQuotaReset: now }
-            });
-            subscription.tokensUsedToday = 0;
+        const rows = await resetDailyCountersIfNeeded(await getRunningSubscriptions(Number(userId)));
+        if (rows.length === 0) {
+            return res.status(402).json({ status: 'subscription_required', message: 'Langganan aktif diperlukan.' });
         }
 
-        // Check quota
-        if (subscription.tokensUsedToday >= subscription.dailyTokenQuota) {
+        const dailyTokenQuota = rows.reduce((total, row) => total + (row.dailyTokenQuota || 0), 0);
+        const tokensUsedToday = rows.reduce((total, row) => total + (row.tokensUsedToday || 0), 0);
+
+        if (dailyTokenQuota > 0 && tokensUsedToday >= dailyTokenQuota) {
             return res.status(429).json({
                 status: 'quota_exceeded',
                 message: 'Kuota token harian telah habis. Silakan upgrade paket atau tunggu reset besok.',
-                tokensUsedToday: subscription.tokensUsedToday,
-                dailyTokenQuota: subscription.dailyTokenQuota
+                tokensUsedToday,
+                dailyTokenQuota,
             });
         }
 
-        // Attach subscription info to request for downstream use
-        (req as any).subscription = subscription;
-        next();
+        (req as any).subscription = rows[0];
+        (req as any).quota = {
+            tokensUsedToday,
+            dailyTokenQuota,
+            remaining: Math.max(dailyTokenQuota - tokensUsedToday, 0),
+            plans: rows.map((row) => ({ id: row.id, planType: row.planType, dailyTokenQuota: row.dailyTokenQuota, tokensUsedToday: row.tokensUsedToday })),
+        };
+        return next();
     } catch (error) {
         console.error('[Quota] Middleware error:', error);
-        next(); // Don't block on errors
+        return res.status(503).json({ message: 'Kuota tidak dapat diverifikasi. Coba lagi.' });
     }
 };
 
-/**
- * Called AFTER LLM generates a response — records token usage.
- * Rough estimation: ~1 token per 4 characters for English/Indonesian text.
- */
+/** Dipanggil setelah LLM menjawab — menambah pemakaian pada paket yang paling cepat berakhir. */
 export const recordTokenUsage = async (userId: number, tokenCount: number) => {
     try {
-        const subscription = await prisma.subscription.findFirst({
-            where: { userId: Number(userId), status: 'active' }
-        });
-
-        if (!subscription) return; // No subscription, no tracking needed
+        // Reset dulu bila hari sudah berganti. Tanpa ini, pemakaian pesan pertama
+        // setelah tengah malam bisa menumpuk di atas angka kemarin pada jalur yang
+        // tidak melewati enforceTokenQuota.
+        const rows = await resetDailyCountersIfNeeded(await getRunningSubscriptions(Number(userId)));
+        if (rows.length === 0) return;
 
         await prisma.subscription.update({
-            where: { id: subscription.id },
-            data: { tokensUsedToday: { increment: tokenCount } }
+            where: { id: rows[0].id },
+            data: { tokensUsedToday: { increment: tokenCount } },
         });
     } catch (error) {
         console.error('[Quota] Failed to record token usage:', error);
     }
 };
 
-/**
- * Estimate token count from text (rough approximation).
- * For more accuracy, use a tokenizer like `tiktoken`.
- */
-export const estimateTokens = (text: string): number => {
-    // Rough estimate: 1 token ≈ 4 characters for Indonesian/English
-    return Math.ceil(text.length / 4);
-};
+/** Estimasi kasar: 1 token ≈ 4 karakter untuk teks Indonesia/Inggris. */
+export const estimateTokens = (text: string): number => Math.ceil(text.length / 4);

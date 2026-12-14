@@ -21,9 +21,12 @@ const proofImageUrl = (proofUrl: string) => {
   return `${import.meta.env.VITE_API_URL || ""}${legacyPath}`;
 };
 
-const SUB_STATUS_BADGE: Record<string, { variant: "success" | "warning" | "neutral"; label: string }> = {
+const SUB_STATUS_BADGE: Record<string, { variant: "success" | "warning" | "neutral" | "danger"; label: string }> = {
   active: { variant: "success", label: "Aktif" },
+  scheduled: { variant: "neutral", label: "Terjadwal" },
+  pending: { variant: "warning", label: "Menunggu" },
   expired: { variant: "warning", label: "Kedaluwarsa" },
+  inactive: { variant: "danger", label: "Nonaktif" },
 };
 
 export const AdminPaymentPage: React.FC = () => {
@@ -171,7 +174,10 @@ export const AdminPaymentPage: React.FC = () => {
                       {new Date(p.createdAt).toLocaleDateString("id-ID")}
                     </p>
                     {p.subscription && (
-                      <p className="text-[11px] font-medium text-neutral-400">Plan: {p.subscription.planType}</p>
+                      <p className="text-[11px] font-medium text-neutral-400">
+                        Plan: {p.subscription.planType}
+                        {p.user?.activePlans > 0 ? ` · ${p.user.activePlans} paket aktif` : ""}
+                      </p>
                     )}
                   </div>
 
@@ -248,10 +254,16 @@ export const AdminPaymentPage: React.FC = () => {
                   </div>
 
                   <div className="text-right">
-                    <p className="text-sm font-bold text-neutral-900 dark:text-white">{s.planType}</p>
+                    <p className="text-sm font-bold text-neutral-900 dark:text-white">{s.planName || s.planType}</p>
                     <p className="text-xs text-neutral-400">
                       Kuota: {s.tokensUsedToday?.toLocaleString() || 0}/{s.dailyTokenQuota?.toLocaleString()}
+                      {typeof s.daysRemaining === "number" ? ` · sisa ${s.daysRemaining} hari` : ""}
                     </p>
+                    {s.activePlansForUser > 1 && (
+                      <p className="mt-1 text-[11px] font-semibold text-accent-violet dark:text-accent-violet-light">
+                        {s.activePlansForUser} paket aktif bersamaan
+                      </p>
+                    )}
                   </div>
 
                   <Badge variant={badge.variant} dot className="shrink-0">{badge.label}</Badge>
