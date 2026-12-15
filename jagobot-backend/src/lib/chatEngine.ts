@@ -21,6 +21,7 @@ import {
     isAnswerRelevant,
     isGreetingOnly,
     looksLikeGarbage,
+    looksLikeNonAnswer,
     looksLikeNotFound,
     stripNotFoundSentences,
 } from './answerQuality';
@@ -68,6 +69,74 @@ const DEFAULT_HISTORY_LIMIT = 6;
  * Sengaja TIDAK menyuruh pelanggan "hubungi admin" tanpa jalan keluar: UMKM
  * bisa mengubahnya lewat `instructions` bot. Ini hanya cadangan.
  */
+/**
+ * Preset gaya bahasa dikirim frontend sebagai id pendek ("formal", "casual",
+ * "helpful"). Prompt yang hanya memuat id itu membuat LLM menebak artinya,
+ * sehingga pilihan "Ramah & Profesional" di dashboard tidak terasa di jawaban.
+ * Petakan ke deskripsi Indonesia yang bisa langsung diikuti model.
+ */
+const PERSONALITY_LABELS: Record<string, string> = {
+    formal: 'Formal & Sopan (baku, sopan, tanpa emoji, tanpa sapaan akrab)',
+    casual: 'Ramah & Profesional (hangat dan akrab, boleh menyapa "Kak", emoji secukupnya)',
+    helpful: 'Asisten yang membantu (fokus solusi, ringkas, jelas, mudah diikuti)',
+};
+
+function describePersonality(value: string): string {
+    const raw = (value || '').trim();
+    return PERSONALITY_LABELS[raw.toLowerCase()] ?? (raw || 'Ramah');
+}
+
+/**
+ * Susun sapaan lewat LLM — hanya dipakai bila bot punya instruksi khusus.
+ *
+ * Sapaan template tidak bisa memuat aturan pemilik toko seperti "Panggil saya
+ * Ratu Esa". Kalau instruksi khusus ada, sapaan diserahkan ke LLM dengan
+ * batasan ketat: hanya menyapa, tanpa fakta toko, maksimal dua kalimat.
+ * Gagal apa pun → pemanggil memakai template biasa.
+ */
+async function generateGreeting(
+    namaBot: string,
+    namaToko: string,
+    gayaBahasa: string,
+    instruksiKhusus: string,
+    customerName?: string | null,
+): Promise<string> {
+    try {
+        const raw = await generateChatCompletion({
+            messages: [
+                {
+                    role: 'system',
+                    content: `
+SISTEM / IDENTITAS:
+Anda adalah ${namaBot}, asisten ${namaToko ? `toko "${namaToko}"` : 'sebuah UMKM'}.
+Gaya bahasa yang WAJIB Anda gunakan: ${gayaBahasa}.
+Instruksi khusus dari pemilik toko: "${instruksiKhusus}".
+${customerName ? `Nama pelanggan: ${String(customerName).trim()}.` : 'Nama pelanggan tidak diketahui.'}
+
+TUGAS:
+Pelanggan baru saja menyapa. Balas dengan sapaan hangat.
+ATURAN:
+1. Maksimal dua kalimat.
+2. Patuhi instruksi khusus di atas, termasuk cara memanggil pelanggan.
+3. Bila nama pelanggan diketahui, sebut namanya sekali dalam sapaan.
+4. Jangan menyebut harga, produk, jaminan, atau lokasi yang tidak diberikan.
+5. Jangan menyebut kata "dokumen", "konteks", "sistem", atau "instruksi".
+`.trim(),
+                },
+                { role: 'user', content: 'Halo' },
+            ],
+            temperature: 0.4,
+        });
+        const cleaned = stripNotFoundSentences(raw || '').trim();
+        if (!cleaned || looksLikeGarbage(cleaned)) return '';
+        if (cleaned.length > 320) return '';
+        return cleaned;
+    } catch (error: any) {
+        console.warn('[Chat] Sapaan LLM gagal, memakai template:', error?.message || error);
+        return '';
+    }
+}
+
 const FALLBACK_TEMPLATE = (namaBot: string, namaToko: string) =>
     `Mohon maaf, saya belum memiliki informasi tersebut. ` +
     `Saya sudah mencatat pertanyaan Anda agar bisa dilengkapi oleh ${namaToko || 'pemilik toko'}. ` +
@@ -182,7 +251,7 @@ export async function runChatTurn(input: ChatTurnInput): Promise<ChatTurnResult>
 
     const namaBot = bot.nama_bot || 'JagoBot';
     const namaToko = bot.user?.nama_toko || '';
-    const gayaBahasa = bot.personality || 'Ramah';
+    const gayaBahasa = describePersonality(bot.personality || 'Ramah');
     const instruksiKhusus = bot.instructions?.trim() || DEFAULT_INSTRUCTIONS;
 
     const conversationId = await resolveConversation(input);
@@ -191,10 +260,25 @@ export async function runChatTurn(input: ChatTurnInput): Promise<ChatTurnResult>
     // Bukan pertanyaan: jangan dicocokkan dengan pengetahuan, dan JANGAN dicatat
     // sebagai celah pengetahuan (kalau dicatat, dashboard penuh "halo").
     if (isGreetingOnly(message)) {
-        const greeting =
+        const template =
             `Halo${input.customerName ? ` ${String(input.customerName).split(' ')[0]}` : ''}! ` +
             `Saya ${namaBot}${namaToko ? ` dari ${namaToko}` : ''}. ` +
             `Silakan tanya apa saja tentang produk, harga, atau layanan kami ya.`;
+
+        // Instruksi khusus (mis. "Panggil saya Ratu Esa") hanya bisa dihormati
+        // bila sapaan disusun LLM. Tanpa instruksi khusus, template deterministik
+        // tetap dipakai supaya sapaan murah dan cepat.
+        const punyaInstruksiKhusus = instruksiKhusus !== DEFAULT_INSTRUCTIONS;
+        const greeting =
+            (punyaInstruksiKhusus
+                ? await generateGreeting(
+                      namaBot,
+                      namaToko,
+                      gayaBahasa,
+                      instruksiKhusus,
+                      input.customerName,
+                  )
+                : '') || template;
 
         const log = await prisma.chatLog.create({
             data: {
@@ -228,13 +312,11 @@ export async function runChatTurn(input: ChatTurnInput): Promise<ChatTurnResult>
 
     // ─── 2. Cocokkan pengetahuan ─────────────────────────────────────────────
     const entries = await loadKnowledgeEntries(input.botId);
-    const match = findBestMatch(message, entries);
 
-    // Tidak ada pengetahuan yang cukup cocok → langsung catat sebagai celah.
-    // Tidak perlu memanggil LLM: tanpa dasar, LLM hanya akan mengarang.
-    if (!match) {
+    // Tidak ada pengetahuan sama sekali → catat sebagai celah, tanpa memanggil LLM.
+    if (entries.length === 0) {
         const reply = FALLBACK_TEMPLATE(namaBot, namaToko);
-        const failReason: FailReason = entries.length === 0 ? 'empty_knowledge' : 'no_knowledge';
+        const failReason: FailReason = 'empty_knowledge';
 
         const log = await prisma.chatLog.create({
             data: {
@@ -267,7 +349,18 @@ export async function runChatTurn(input: ChatTurnInput): Promise<ChatTurnResult>
         };
     }
 
-    // ─── 3. Susun prompt dari pengetahuan yang cocok + riwayat ───────────────
+    // ─── 3. Susun prompt dari SELURUH pengetahuan + riwayat ──────────────────
+    // Perilaku lama dipertahankan: LLM melihat semua isi knowledge (seperti saat
+    // dokumen masih satu entri utuh), jadi pertanyaan bebas tetap terjawab.
+    // findBestMatch hanya untuk label penelusuran di dashboard, bukan penyaring.
+    const wholeContext = entries
+        .map((entry) => `${entry.title}\n${entry.content}`)
+        .join('\n\n');
+    const match = findBestMatch(message, entries);
+    const matchTitle = match?.entry.title ?? 'Isi pengetahuan lengkap';
+    const matchId = match?.entry.id ?? entries[0].id;
+    const matchConfidence = match?.confidence ?? 0;
+
     const history = await loadHistory(conversationId, input.historyLimit ?? DEFAULT_HISTORY_LIMIT);
 
     const systemPrompt = `
@@ -277,8 +370,8 @@ Gaya bahasa yang WAJIB Anda gunakan: ${gayaBahasa}.
 Instruksi khusus dari pemilik toko: "${instruksiKhusus}".
 
 INFORMASI DARI TOKO (satu-satunya sumber fakta yang boleh Anda pakai):
----
-${match.entry.content}
+--- ${matchTitle} ---
+${wholeContext}
 ---
 
 TUGAS & ATURAN:
@@ -286,7 +379,13 @@ TUGAS & ATURAN:
 2. Jika informasi yang ditanyakan tidak ada di sana, katakan dengan sopan bahwa Anda belum memilikinya. Jangan mengarang.
 3. Jawab ringkas dan langsung ke inti. Hindari basa-basi panjang.
 4. Gunakan gaya bahasa ${gayaBahasa}.
-5. Jangan menyebut kata "dokumen", "konteks", "referensi", atau "sistem" kepada pelanggan.
+5. Terapkan instruksi khusus pemilik toko di SETIAP balasan, termasuk cara memanggil pelanggan (mis. "Panggil saya Ratu Esa" berarti sapa pelanggan dengan sebutan itu).
+6. Jika ditanya daftar (menu, harga, layanan), sebutkan butir yang ada di INFORMASI DARI TOKO apa adanya, jangan meringkas jadi "tersedia berbagai pilihan". Bila ditanya daftar umum (mis. "menu apa saja", "produk apa saja"), tampilkan SEMUA kelompok dan SEMUA butirnya sampai habis, jangan berhenti di satu kelompok.
+7. Jangan menyebut kata "dokumen", "konteks", "referensi", atau "sistem" kepada pelanggan.
+8. INFORMASI DARI TOKO bisa memuat beberapa bagian. Pilih bagian yang paling sesuai dengan yang ditanyakan (mis. kata "minuman" cocok dengan bagian "DRINKS"), dan JANGAN menjawab dengan bagian lain (mis. alamat toko) bila yang ditanya daftar produk.
+9. Fokus pada pertanyaan TERAKHIR pengguna. Riwayat hanya untuk memahami rujukan (mis. "itu", "yang tadi"). JANGAN menyalin atau mengulang jawaban sebelumnya bila pertanyaan terakhir topiknya berbeda.
+10. Bila pertanyaan terakhir menanyakan hal yang tidak tercatat di INFORMASI DARI TOKO (mis. booking/reservasi, pembayaran, alamat), katakan sopan belum ada informasinya. Boleh sebutkan cara pemesanan yang tertulis di sana, tetapi jangan mengganti jawabannya dengan daftar produk atau minuman.
+11. Tulis balasan sebagai teks polos. Jangan memakai markdown seperti **, ##, atau garis bawah; untuk daftar cukup tanda "-" di awal baris.
 `.trim();
 
     let reply: string;
@@ -295,24 +394,81 @@ TUGAS & ATURAN:
     let answered = true;
 
     /**
+     * Bukti jawaban bersumber dari pengetahuan: bagian knowledge yang paling
+     * cocok dengan pertanyaan (bukan seluruh dokumen). Dengan begitu jawaban
+     * dari bagian yang salah (mis. daftar permen untuk pertanyaan alamat) tetap
+     * tertolak meski kata-katanya ada di dokumen.
+     */
+    const groundTruth = match ? `${match.entry.title}\n${match.entry.content}` : wholeContext;
+
+    /**
+     * Deteksi jawaban yang menyalin jawaban sebelumnya (riwayat bocor).
+     *
+     * Temuan uji nyata: setelah pertanyaan tentang daftar minuman, pertanyaan
+     * berikutnya yang topiknya lain ("bisa booking ga?") dijawab ulang dengan
+     * daftar minuman yang sama. Jawaban seperti ini lolos karena kata-katanya
+     * memang ada di knowledge, jadi harus ditolak lewat kesamaan dengan giliran
+     * sebelumnya. Penolakan memicu percobaan ulang tanpa riwayat.
+     */
+    const echoesPreviousAnswer = (candidate: string): boolean => {
+        const priorAssistant = history.filter((h) => h.role === 'assistant' && typeof h.content === 'string');
+        if (priorAssistant.length === 0) return false;
+        const words = (text: string): string[] => {
+            const raw = text
+                .toLowerCase()
+                .replace(/[^a-z0-9\s]/g, ' ')
+                .split(/\s+/)
+                .filter((w) => w.length >= 4);
+            return raw.filter((w, i) => raw.indexOf(w) === i);
+        };
+        const a = words(candidate);
+        if (a.length === 0) return false;
+        return priorAssistant.some((prior) => {
+            const b = words(prior.content);
+            if (b.length === 0) return false;
+            const overlap = a.filter((w) => b.indexOf(w) !== -1).length;
+            // Bandingkan terhadap panjang jawaban BARU, supaya jawaban lengkap
+            // yang memuat daftar lebih ringkas dari giliran sebelumnya (mis. menu
+            // utuh setelah daftar kudapan) tidak salah dianggap mengulang.
+            return overlap / a.length >= 0.65;
+        });
+    };
+
+    /**
      * Bersihkan + periksa satu jawaban LLM.
      * Mengembalikan string kosong bila jawaban tidak layak dipakai, sekaligus
      * mencatat alasannya.
      */
-    const evaluate = (raw: string): string => {
+    const evaluate = (raw: string, withHistory: boolean): string => {
         const cleaned = stripNotFoundSentences(raw);
-        if (looksLikeGarbage(cleaned)) {
-            failReason = 'garbled_answer';
+        const reject = (reason: FailReason): string => {
+            failReason = reason;
+            console.warn(`[Chat] ditolak guard (${reason}): ${String(raw || '').replace(/\s+/g, ' ').slice(0, 220)}`);
             return '';
+        };
+
+        /**
+         * Model mengaku tidak punya informasinya.
+         *
+         * Buang kalimat meta-nya, lalu periksa SISA teks dengan pemeriksaan
+         * ketat (tanpa `groundTruth`). Tujuannya memisahkan dua kasus nyata:
+         *  - jawaban lengkap + satu kalimat meta → sisanya tetap menjawab → pakai;
+         *  - "belum ada info pembayaran. Namun untuk pemesanan via WA…" → sisa
+         *    teksnya cuma ajakan pesan, BUKAN jawaban → tolak supaya jatuh ke
+         *    pesan jujur "belum ada informasi" (dan tercatat sebagai celah).
+         */
+        if (looksLikeNotFound(raw)) {
+            const rest = stripNotFoundSentences(raw);
+            if (rest && !looksLikeGarbage(rest) && !looksLikeNonAnswer(rest) && isAnswerRelevant(message, rest, '')) {
+                return rest;
+            }
+            return reject('no_knowledge');
         }
-        if (looksLikeNotFound(cleaned)) {
-            failReason = 'no_knowledge';
-            return '';
-        }
-        if (!isAnswerRelevant(message, cleaned)) {
-            failReason = 'low_relevance';
-            return '';
-        }
+
+        if (looksLikeGarbage(cleaned)) return reject('garbled_answer');
+        if (looksLikeNonAnswer(cleaned)) return reject('low_relevance');
+        if (withHistory && echoesPreviousAnswer(cleaned)) return reject('low_relevance');
+        if (!isAnswerRelevant(message, cleaned, groundTruth)) return reject('low_relevance');
         return cleaned;
     };
 
@@ -324,9 +480,10 @@ TUGAS & ATURAN:
                 { role: 'user', content: message },
             ],
             temperature: 0.3,
+            maxTokens: 2048,
         });
 
-        let cleaned = evaluate(raw);
+        let cleaned = evaluate(raw, true);
 
         /**
          * Percobaan ulang TANPA riwayat.
@@ -347,8 +504,9 @@ TUGAS & ATURAN:
                     { role: 'user', content: message },
                 ],
                 temperature: 0.3,
+                maxTokens: 2048,
             });
-            cleaned = evaluate(retryRaw);
+            cleaned = evaluate(retryRaw, false);
         }
 
         if (cleaned) {
@@ -357,6 +515,9 @@ TUGAS & ATURAN:
             reply = FALLBACK_TEMPLATE(namaBot, namaToko);
             source = 'fallback';
             answered = false;
+            // Jawaban ditolak guard padahal seluruh knowledge sudah dikirim
+            // → pertanyaannya memang belum tercakup (celah pengetahuan).
+            if (failReason === 'low_relevance') failReason = 'no_knowledge';
         }
     } catch (error: any) {
         console.error('[Chat] LLM gagal:', error?.message || error);
@@ -378,9 +539,9 @@ TUGAS & ATURAN:
             answerSource: source,
             answered,
             failReason,
-            matchedKnowledgeId: match.entry.id,
-            matchedKnowledgeTitle: match.entry.title,
-            matchScore: match.confidence,
+            matchedKnowledgeId: matchId,
+            matchedKnowledgeTitle: matchTitle,
+            matchScore: matchConfidence,
         },
         select: { id: true },
     });
@@ -391,9 +552,9 @@ TUGAS & ATURAN:
         answered,
         answerSource: source,
         failReason,
-        matchedKnowledgeId: match.entry.id,
-        matchedKnowledgeTitle: match.entry.title,
-        matchScore: match.confidence,
+        matchedKnowledgeId: matchId,
+        matchedKnowledgeTitle: matchTitle,
+        matchScore: matchConfidence,
         responseTimeMs: Date.now() - started,
         chatLogId: log.id,
     };

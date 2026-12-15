@@ -16,6 +16,12 @@ interface FloatingKnowledgePanelProps {
   isLoading: boolean;
   /** Judul yang langsung terisi — dipakai tombol "Lengkapi" dari halaman Celah Pengetahuan. */
   initialTitle?: string;
+  /**
+   * "upload" = hanya unggah dokumen, "manual" = hanya tulis manual.
+   * Dua alur ini dipisah supaya modal tidak menampilkan dua formulir sekaligus
+   * (input manual punya jalurnya sendiri lewat kartu "Tulis Informasi Manual").
+   */
+  mode?: "upload" | "manual";
 }
 
 export const FloatingKnowledgePanel = ({
@@ -28,6 +34,7 @@ export const FloatingKnowledgePanel = ({
   onUploadSuccess,
   isLoading,
   initialTitle,
+  mode = "upload",
 }: FloatingKnowledgePanelProps) => {
   const [manualText, setManualText] = useState("");
   const [editingTitle, setEditingTitle] = useState("");
@@ -149,20 +156,25 @@ export const FloatingKnowledgePanel = ({
             initial={{ opacity: 0, scale: 0.95, y: 20 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 20 }}
-            className="relative flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-border-subtle bg-white shadow-pop animate-pop-in dark:border-neutral-800 dark:bg-neutral-900"
+            className={cn(
+              "relative flex max-h-[85vh] w-full flex-col overflow-hidden rounded-3xl border border-border-subtle bg-white shadow-pop animate-pop-in dark:border-neutral-800 dark:bg-neutral-900",
+              mode === "manual" ? "max-w-2xl" : "max-w-xl",
+            )}
           >
             {/* Header */}
             <div className="flex items-center justify-between border-b border-border-subtle px-6 pb-4 pt-5 dark:border-neutral-800">
               <div className="flex items-center gap-3.5">
                 <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent-blue/10 text-accent-blue dark:bg-accent-blue/15 dark:text-accent-blue-light">
-                  <Upload className="h-5 w-5" />
+                  {mode === "manual" ? <PenLine className="h-5 w-5" /> : <Upload className="h-5 w-5" />}
                 </div>
                 <div>
                   <h3 className="font-display text-base font-bold tracking-tight text-neutral-900 dark:text-white">
-                    Tambah Pengetahuan
+                    {mode === "manual" ? "Tulis Informasi Manual" : "Tambah Pengetahuan"}
                   </h3>
                   <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                    Upload dokumen atau input teks manual
+                    {mode === "manual"
+                      ? "Ketik informasi toko langsung tanpa file"
+                      : "Upload dokumen untuk melatih bot Anda"}
                   </p>
                 </div>
               </div>
@@ -186,12 +198,13 @@ export const FloatingKnowledgePanel = ({
 
             {/* Konten */}
             <div className="custom-scrollbar flex-1 overflow-y-auto p-6">
-              <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
-                {/* Bagian 1: Upload file */}
+              <div className="grid grid-cols-1 gap-8">
+                {/* Unggah file — hanya pada mode upload */}
+                {mode === "upload" && (
                 <section className="space-y-4">
                   <div className="flex items-center gap-3">
-                    <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-accent-blue/10 text-[11px] font-bold text-accent-blue dark:bg-accent-blue/15 dark:text-accent-blue-light">
-                      1
+                    <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-accent-blue/10 text-accent-blue dark:bg-accent-blue/15 dark:text-accent-blue-light">
+                      <Upload className="h-3.5 w-3.5" />
                     </div>
                     <h4 className="text-xs font-bold uppercase tracking-widest text-neutral-700 dark:text-neutral-200">
                       Unggah File
@@ -221,12 +234,14 @@ export const FloatingKnowledgePanel = ({
                     </p>
                   </div>
                 </section>
+                )}
 
-                {/* Bagian 2: Input manual */}
+                {/* Input manual — hanya pada mode manual */}
+                {mode === "manual" && (
                 <section className="space-y-4">
                   <div className="flex items-center gap-3">
-                    <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-accent-violet/10 text-[11px] font-bold text-accent-violet dark:bg-accent-violet/15 dark:text-accent-violet-light">
-                      2
+                    <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-accent-violet/10 text-accent-violet dark:bg-accent-violet/15 dark:text-accent-violet-light">
+                      <PenLine className="h-3.5 w-3.5" />
                     </div>
                     <h4 className="text-xs font-bold uppercase tracking-widest text-neutral-700 dark:text-neutral-200">
                       Input Manual
@@ -252,18 +267,28 @@ export const FloatingKnowledgePanel = ({
                     />
                   </div>
                 </section>
+                )}
               </div>
             </div>
 
             {/* Footer */}
             <div className="flex justify-end gap-2.5 border-t border-border-subtle bg-neutral-50/60 px-6 py-4 dark:border-neutral-800 dark:bg-neutral-800/30">
-              <Button variant="ghost" onClick={() => handleClose()}>
-                Batal
-              </Button>
-              <Button onClick={handleManualSubmit} disabled={uploadLoading}>
-                {uploadLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
-                Simpan & Latih
-              </Button>
+              {mode === "manual" ? (
+                <>
+                  <Button variant="ghost" onClick={() => handleClose()}>
+                    Batal
+                  </Button>
+                  <Button onClick={handleManualSubmit} disabled={uploadLoading}>
+                    {uploadLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+                    Simpan & Latih
+                  </Button>
+                </>
+              ) : (
+                <Button onClick={() => handleClose()}>
+                  <CheckCircle2 className="h-4 w-4" />
+                  Selesai
+                </Button>
+              )}
             </div>
           </motion.div>
         </div>

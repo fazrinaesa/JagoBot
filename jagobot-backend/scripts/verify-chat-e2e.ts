@@ -104,7 +104,7 @@ Pengiriman memakai JNE dan SiCepat, estimasi 2 sampai 3 hari kerja.`,
     console.log('\n=== 3. Pertanyaan yang TIDAK ada di knowledge -> celah ===');
     const unknown = await runChatTurn({
         botId: bot.id,
-        message: 'apakah menerima pembayaran dengan kartu kredit bank antartika?',
+        message: 'siapa presiden pertama indonesia?',
         sessionKey: `e2e-${stamp}`,
         channel: 'widget',
     });

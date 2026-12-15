@@ -6,6 +6,7 @@ import {
     isAnswerRelevant,
     isGreetingOnly,
     looksLikeGarbage,
+    looksLikeNonAnswer,
     looksLikeNotFound,
     stripNotFoundSentences,
 } from '../src/lib/answerQuality';
@@ -88,6 +89,29 @@ check(
     true,
 );
 check('jawaban wajar', looksLikeGarbage('Harga kaos polos Rp75.000.'), false);
+
+console.log('\n=== 5b. Jawaban berisi + pertanyaan ramah di akhir (regresi nyata) ===');
+check(
+    'jawaban benar ditutup "Ada lagi yang bisa saya bantu?" tetap dianggap jawaban',
+    looksLikeNonAnswer(
+        'Halo Kak! Teh Rona buka setiap hari pukul 10.00 - 21.00 WIB. Ada lagi yang bisa saya bantu?',
+    ),
+    false,
+);
+check(
+    'balasan yang isinya cuma sapaan ditolak',
+    looksLikeNonAnswer(
+        'Halo Kak! Senang sekali bisa ngobrol dengan Teh Esa. Ada yang bisa Asisten Teh Rona bantu hari ini?',
+    ),
+    true,
+);
+check(
+    'balasan berisi daftar + pertanyaan penutup tetap dianggap jawaban',
+    looksLikeNonAnswer(
+        'Berikut daftar minuman: Teh Lemon Rp10.000, Teh Leci Rp12.000. Ada lagi yang bisa saya bantu?',
+    ),
+    false,
+);
 
 console.log('\n=== 6. Pecah knowledge jadi entri berjudul ===');
 const doc = `# Jam Operasional

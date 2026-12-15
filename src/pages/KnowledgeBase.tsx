@@ -2,7 +2,7 @@ import { FileText, Trash2, Pencil, X, Database, CheckCircle2, Clock, BookOpen, C
 import React, { useState, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
 import { motion } from "motion/react";
-import api, { getKnowledgeBaseList } from "../lib/api";
+import api, { getKnowledgeBaseList, getUserBots } from "../lib/api";
 import { cn } from "../lib/utils";
 import { FloatingKnowledgePanel } from "../components/FloatingKnowledgePanel";
 import { Badge, Button, Card, EmptyState, Input, LoadingState, PageHeader, Textarea } from "../components/ui";
@@ -21,11 +21,14 @@ export const KnowledgeBase = () => {
    * dengan judul terisi, lalu parameter dibersihkan dari URL.
    */
   const [prefillTitle, setPrefillTitle] = useState<string>("");
+  /** Panel dibuka dalam satu mode saja: unggah dokumen atau tulis manual. */
+  const [panelMode, setPanelMode] = useState<"upload" | "manual">("upload");
 
   useEffect(() => {
     const addTitle = searchParams.get("addTitle");
     if (!addTitle) return;
     setPrefillTitle(addTitle);
+    setPanelMode("manual");
     setIsPanelOpen(true);
     setIsPanelMinimized(false);
     const next = new URLSearchParams(searchParams);
@@ -49,8 +52,21 @@ export const KnowledgeBase = () => {
         const fileRes = await getKnowledgeBaseList(numericBotId);
         setFiles(fileRes.data.data || []);
       } else {
-        console.warn("⚠️ activeBotId tidak ditemukan di localStorage. Pastikan bot sudah dipilih.");
-        setFiles([]); // Pastikan list kosong jika bot tidak ditemukan
+        // DashboardLayout baru mengisi activeBotId setelah profil selesai dimuat.
+        // Bila halaman ini tampil lebih dulu (mis. tepat setelah login), daftar
+        // akan kosong padahal dokumen sudah ada. Ambil bot pertama sebagai awalan.
+        const bots = await getUserBots();
+        const firstBotId = Array.isArray(bots) && bots.length > 0 ? Number(bots[0].id) : null;
+
+        if (firstBotId) {
+          localStorage.setItem("activeBotId", String(firstBotId));
+          setActiveBotId(firstBotId);
+          const fileRes = await getKnowledgeBaseList(firstBotId);
+          setFiles(fileRes.data.data || []);
+        } else {
+          console.warn("⚠️ Belum ada bot untuk pengguna ini.");
+          setFiles([]);
+        }
       }
     } catch (error) {
       console.error("❌ Gagal memuat data:", error);
@@ -77,7 +93,10 @@ export const KnowledgeBase = () => {
     }
   };
 
-  const handleOpenPanel = () => {
+  const handleOpenPanel = (mode: "upload" | "manual") => {
+    setPanelMode(mode);
+    // Judul peninggalan tombol "Lengkapi" hanya relevan untuk alur manual.
+    if (mode === "upload") setPrefillTitle("");
     setIsPanelOpen(true);
     setIsPanelMinimized(false);
   };
@@ -104,7 +123,7 @@ export const KnowledgeBase = () => {
       {/* ── Area tambah dokumen: dua jalur yang intuitif ── */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <button
-          onClick={handleOpenPanel}
+          onClick={() => handleOpenPanel("upload")}
           className="group relative overflow-hidden rounded-3xl border-2 border-dashed border-accent-blue/30 bg-gradient-to-br from-accent-blue/5 to-transparent p-6 text-left transition-all duration-300 hover:border-accent-blue/60 hover:shadow-hover-blue focus-ring dark:border-accent-blue/30 dark:from-accent-blue/10 dark:to-transparent"
         >
           <div className="pointer-events-none absolute -right-8 -top-10 h-28 w-28 rounded-full bg-accent-blue/15 opacity-70 blur-2xl transition-opacity group-hover:opacity-100" />
@@ -124,7 +143,7 @@ export const KnowledgeBase = () => {
         </button>
 
         <button
-          onClick={handleOpenPanel}
+          onClick={() => handleOpenPanel("manual")}
           className="group relative overflow-hidden rounded-3xl border-2 border-dashed border-accent-violet/30 bg-gradient-to-br from-accent-violet/5 to-transparent p-6 text-left transition-all duration-300 hover:border-accent-violet/60 hover:shadow-hover-violet focus-ring dark:border-accent-violet/30 dark:from-accent-violet/10 dark:to-transparent"
         >
           <div className="pointer-events-none absolute -right-8 -top-10 h-28 w-28 rounded-full bg-accent-violet/15 opacity-70 blur-2xl transition-opacity group-hover:opacity-100" />
@@ -364,6 +383,7 @@ export const KnowledgeBase = () => {
         onUploadSuccess={fetchInitialData}
         isLoading={isLoading}
         initialTitle={prefillTitle}
+        mode={panelMode}
       />
     </div>
   );

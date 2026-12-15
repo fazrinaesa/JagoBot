@@ -30,6 +30,12 @@ const STOPWORDS = new Set([
     'tuh', 'kok', 'yaa', 'gan', 'sis', 'bro', 'bang', 'mas', 'mbak', 'kak',
     'the', 'and', 'for', 'with', 'from', 'this', 'that', 'you', 'your', 'are',
     'was', 'were', 'have', 'has', 'can', 'could', 'would',
+    // Kata pengisi percakapan: bukan topik, jadi tidak boleh dianggap kata
+    // kunci yang wajib muncul di jawaban ("ada minuman apa saja disini?").
+    'disini', 'sini', 'situ', 'sana', 'gitu', 'gini', 'begini', 'begitu',
+    'euy', 'yuk', 'deh', 'gak', 'nggak', 'kalo', 'kalau', 'emang', 'memang',
+    'banget', 'sekali', 'sama', 'ama', 'buat', 'tentang', 'soal', 'punya',
+    'punyanya', 'adakah', 'kasih', 'tau', 'tahu', 'minta', 'tolongin',
 ]);
 
 /** Ambil kata kunci bermakna (>= 4 huruf, bukan stopword). */
@@ -92,7 +98,11 @@ const HAS_NUMBER = /(\d{2,}|rp\s?\d)/i;
  * Pertanyaan yang terlalu umum (tanpa kata kunci) selalu lolos — lebih baik
  * membiarkan jawaban lewat daripada memblokir sapaan.
  */
-export function isAnswerRelevant(question: string, answer: string): boolean {
+export function isAnswerRelevant(
+    question: string,
+    answer: string,
+    groundTruth?: string,
+): boolean {
     const q = keywords(question);
     if (q.length === 0) return true;
 
@@ -111,8 +121,25 @@ export function isAnswerRelevant(question: string, answer: string): boolean {
     const hit = q.filter((word) => isHit(word)).length;
     const topicMatch = q.length === 1 ? hit === 1 : hit >= Math.ceil(q.length / 2);
 
+    /**
+     * Jawaban yang memakai kata-kata dari ENTRI KNOWLEDGE yang cocok tetap sah
+     * walau pertanyaannya memakai kata lain.
+     *
+     * Kasus nyata: pelanggan bertanya "ada menu minuman apa di restoran ini?",
+     * entri yang cocok berjudul "Minuman", dan jawaban benar berbunyi
+     * "Es Cendol Rp22.000, Jus Jeruk…". Kata "menu"/"minuman"/"restoran" tidak
+     * diulang, jadi guard lama membuang jawaban benar itu dan pelanggan
+     * menerima pesan "belum punya informasi" padahal datanya ADA.
+     * Kecocokan entri sudah dijamin findBestMatch, jadi jawaban yang bersumber
+     * dari entri itu memang menjawab topiknya.
+     */
+    const groundWords = keywords(groundTruth || '');
+    const sharedGroundWords = groundWords.filter((word) => set.has(word)).length;
+    const groundedInKnowledge =
+        sharedGroundWords > 0 && sharedGroundWords / answerWords.length >= 0.25;
+
     if (isProcedureQuestion(question)) {
-        return topicMatch && hasProcedureSteps(answer);
+        return (topicMatch || groundedInKnowledge) && hasProcedureSteps(answer);
     }
 
     // Pertanyaan kuantitas + jawaban bernominal → sah walau kata kuncinya tidak diulang.
@@ -120,7 +147,7 @@ export function isAnswerRelevant(question: string, answer: string): boolean {
         return true;
     }
 
-    return topicMatch;
+    return topicMatch || groundedInKnowledge;
 }
 
 /**
@@ -144,6 +171,61 @@ const NOT_FOUND_PATTERNS: RegExp[] = [
 /** True bila jawaban mengaku tidak punya informasinya. */
 export function looksLikeNotFound(answer: string): boolean {
     return NOT_FOUND_PATTERNS.some((pattern) => pattern.test(answer || ''));
+}
+
+/**
+ * True bila "jawaban" cuma sapaan / balik bertanya tanpa isi.
+ *
+ * Kasus nyata 1: pertanyaan "ada menu apa saja?" dijawab
+ * "Assalamualaikum. Apakah ada informasi mengenai menu yang ingin Anda
+ * ketahui?" — lolos guard karena memuat kata "menu", tetapi pelanggan tidak
+ * dapat informasi apa pun.
+ *
+ * Kasus nyata 2 (kebalikannya, penting): jawaban BENAR sering ditutup
+ * pertanyaan ramah, mis. "Teh Rona buka setiap hari pukul 10.00 – 21.00 WIB.
+ * Ada lagi yang bisa saya bantu?" Versi lama membuang jawaban itu hanya karena
+ * kalimat terakhirnya bertanya. Karena itu kalimat tanya dibuang dulu, dan
+ * jawaban dianggap berisi bila masih ada pernyataan bernominal atau beberapa
+ * kata isi.
+ */
+export function looksLikeNonAnswer(answer: string): boolean {
+    const text = (answer || '').trim();
+    if (!text) return true;
+
+    // Buang emoji/tanda baca di ujung supaya "…bantu? 😊" tetap terdeteksi "?".
+    const trimEnd = (value: string): string => value.replace(/[^A-Za-z0-9?.!]+$/g, '').trim();
+
+    /**
+     * Kalimat "basa-basi": sapaan, tawaran bantuan, permintaan maaf pembuka.
+     * Kalimat seperti ini TIDAK dihitung sebagai isi jawaban — kalau seluruh
+     * balasan hanya berisi ini, pelanggan tidak mendapat informasi apa pun.
+     */
+    const SMALLTALK =
+        /(^|\b)(halo|hai|assalamu'?alaikum|wa'?alaikum\s*salam|selamat\s+(datang|pagi|siang|sore|malam)|senang\s+(sekali\s+)?(bisa\s+)?(ngobrol|berbincang|membantu|melayani)|ada\s+(lagi\s+)?yang\s+bisa\s+.{0,40}\b(bantu|bantuannya)|terima\s+kasih|semoga\s+(membantu|bermanfaat)|silakan\s+(tanya|hubungi|sampaikan|kabari)|jangan\s+ragu)/i;
+
+    const sentences = text
+        .split(/(?<=[.!?])\s+/)
+        .map((sentence) => trimEnd(sentence))
+        .filter(Boolean);
+
+    const content = sentences.filter((sentence) => !sentence.endsWith('?') && !SMALLTALK.test(sentence));
+    const contentWords = content
+        .join(' ')
+        .split(/\s+/)
+        .filter((word) => word.length >= 3).length;
+    const hasNumbers = /\d/.test(content.join(' '));
+
+    // Ada pernyataan berisi (minimal 4 kata atau memuat angka) → ini jawaban.
+    if (contentWords >= 4 || hasNumbers) return false;
+
+    // Sisanya hanya sapaan / tawaran bantuan / balik bertanya.
+    const stripped = trimEnd(
+        text.replace(/^(assalamu'?alaikum|wa'?alaikum\s*salam|halo|hai|selamat\s+\w+)[\s.!]*/i, ''),
+    );
+    if (!stripped) return true;
+    const wordCount = stripped.split(/\s+/).filter(Boolean).length;
+    if (stripped.endsWith('?') && wordCount <= 25) return true;
+    return /(apakah|adakah)\s+[^?]{0,60}\b(ingin\s+(anda\s+)?(ketahui|tanyakan)|yang\s+(ingin\s+)?anda\s+tanyakan)/i.test(text);
 }
 
 /**

@@ -71,8 +71,12 @@ const getEmbedModel = (): string => process.env.NINEROUTER_EMBED_MODEL || 'text-
  * Rantai model Gemini — dicoba berurutan. Bila model pertama habis/503/rate-limit,
  * otomatis rolling ke berikutnya. Dapat dikonfigurasi via env
  * GEMINI_CHAT_MODELS (dipisah koma); default di bawah sudah tahan-gagal.
+ *
+ * Catatan: `gemini-3.8-flash` dikeluarkan dari rantai default karena terus
+ * mengembalikan 503 "high demand" sehingga setiap jawaban membuang satu
+ * percobaan sia-sia (dan memperlambat balasan).
  */
-const GEMINI_CHAT_MODELS: string[] = (process.env.GEMINI_CHAT_MODELS || 'gemini-2.5-flash,gemini-3-flash-preview,gemini-3.8-flash')
+const GEMINI_CHAT_MODELS: string[] = (process.env.GEMINI_CHAT_MODELS || 'gemini-2.5-flash,gemini-3-flash-preview')
     .split(',')
     .map(m => m.trim())
     .filter(Boolean);
@@ -111,6 +115,42 @@ interface ChatOptions {
     maxTokens?: number;
 }
 
+/**
+ * Susun percakapan untuk SDK Gemini.
+ *
+ * Penting: versi lama hanya mengambil pesan `user` PERTAMA dan membuang seluruh
+ * riwayat. Akibatnya pertanyaan lanjutan ("kalau yang itu berapa?") dijawab
+ * dengan pertanyaan pertama, dan pertanyaan baru setelah riwayat panjang malah
+ * tidak pernah sampai ke model. Sekarang SEMUA giliran dikirim, dengan pesan
+ * `system` menjadi `systemInstruction`.
+ */
+const toGeminiContents = (messages: ChatMessage[]) => {
+    const turns: { role: 'user' | 'model'; parts: { text: string }[] }[] = [];
+    for (const m of messages) {
+        if (m.role === 'system') continue;
+        const role = m.role === 'assistant' ? 'model' : 'user';
+        const last = turns[turns.length - 1];
+        if (last && last.role === role) {
+            // Gemini mewajibkan role bergantian; gabungkan giliran yang sama.
+            last.parts[0].text += `\n\n${m.content}`;
+            continue;
+        }
+        turns.push({ role, parts: [{ text: m.content }] });
+    }
+    // Gemini butuh percakapan diawali `user`.
+    while (turns.length > 0 && turns[0].role !== 'user') turns.shift();
+    return turns;
+};
+
+/** Ambil teks balasan Gemini dengan aman (SDK bisa melempar saat diblokir). */
+const geminiText = (result: any): string => {
+    try {
+        return result?.response?.text?.() || '';
+    } catch {
+        return '';
+    }
+};
+
 export const generateChatCompletion = async (opts: ChatOptions): Promise<string> => {
     // ─── 1. Coba provider dari DB (Fase 2), urut priority ───
     // Bila tabel kosong → langsung lanjut ke jalur env lama (backward-compatible).
@@ -128,19 +168,21 @@ export const generateChatCompletion = async (opts: ChatOptions): Promise<string>
 
             if (p.provider === 'gemini') {
                 const genAI = new GoogleGenerativeAI(apiKey);
-                const model = genAI.getGenerativeModel({ model: p.model });
-                const systemMsg = opts.messages.find(m => m.role === 'system');
-                const userMsg = opts.messages.find(m => m.role === 'user');
-                const prompt = userMsg?.content || '';
-                const fullPrompt = systemMsg ? `${systemMsg.content}\n\nUSER: ${prompt}` : prompt;
+                const systemMsg = opts.messages.find((m) => m.role === 'system');
+                const contents = toGeminiContents(opts.messages);
+                const model = genAI.getGenerativeModel({
+                    model: p.model,
+                    ...(systemMsg ? { systemInstruction: systemMsg.content } : {}),
+                    ...(opts.maxTokens ? { generationConfig: { maxOutputTokens: opts.maxTokens } } : {}),
+                });
 
                 const result = await Promise.race([
-                    model.generateContent(fullPrompt),
+                    model.generateContent({ contents }),
                     new Promise((_, reject) =>
                         setTimeout(() => reject(new Error(`timeout after ${GEMINI_TIMEOUT_MS}ms`)), GEMINI_TIMEOUT_MS)
                     ),
                 ]) as any;
-                reply = result.response.text();
+                reply = geminiText(result);
             } else {
                 // openai-compatible (9router, OpenRouter, dst)
                 const client = new OpenAI({
@@ -204,30 +246,28 @@ export const generateChatCompletion = async (opts: ChatOptions): Promise<string>
     const genAI = getGenAI();
     if (!genAI) throw new Error('No LLM provider available. Set NINEROUTER_* or GEMINI_API_KEY.');
 
-    // Convert OpenAI-style messages to Gemini format
-    const systemMsg = opts.messages.find(m => m.role === 'system');
-    const userMsg = opts.messages.find(m => m.role === 'user');
-
-    const prompt = userMsg?.content || '';
-    const fullPrompt = systemMsg
-        ? `${systemMsg.content}\n\nUSER: ${prompt}`
-        : prompt;
+    const systemMsg = opts.messages.find((m) => m.role === 'system');
+    const contents = toGeminiContents(opts.messages);
 
     let lastErr: any = null;
 
     for (const modelName of GEMINI_CHAT_MODELS) {
         try {
-            const model = genAI.getGenerativeModel({ model: modelName });
+            const model = genAI.getGenerativeModel({
+                model: modelName,
+                ...(systemMsg ? { systemInstruction: systemMsg.content } : {}),
+                ...(opts.maxTokens ? { generationConfig: { maxOutputTokens: opts.maxTokens } } : {}),
+            });
 
             // Batas waktu: model yang menggantung (mis. 503 tanpa balasan) cepat dilewati.
             const result = await Promise.race([
-                model.generateContent(fullPrompt),
+                model.generateContent({ contents }),
                 new Promise((_, reject) =>
                     setTimeout(() => reject(new Error(`timeout after ${GEMINI_TIMEOUT_MS}ms`)), GEMINI_TIMEOUT_MS)
                 ),
             ]) as any;
 
-            const text = result.response.text();
+            const text = geminiText(result);
             if (!text) throw new Error('Empty response from Gemini');
 
             if (modelName !== GEMINI_CHAT_MODELS[0]) {
