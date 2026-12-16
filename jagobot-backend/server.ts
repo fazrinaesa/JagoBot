@@ -16,6 +16,7 @@ import paymentRoutes from './src/routes/paymentRoutes';
 import sheetsRoutes from './src/routes/sheetsRoutes';
 import telegramRoutes from './src/routes/telegramRoutes';
 import adminRoutes from './src/routes/adminRoutes';
+import supportRoutes from './src/routes/supportRoutes';
 import { startSheetPolling } from './src/lib/googleSheets';
 
 console.log("DEBUG API KEY:", process.env.GEMINI_API_KEY ? "ADA ✅" : "KOSONG ❌");
@@ -71,6 +72,7 @@ app.use('/api/payment', paymentRoutes);
 app.use('/api/sheets', sheetsRoutes);
 app.use('/api/telegram', telegramRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/support', supportRoutes);
 app.use('/api/health', (_req, res) => {
     res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });

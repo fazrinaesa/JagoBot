@@ -32,10 +32,13 @@ export const getBotProfile = async (req: Request, res: Response) => {
     }
 };
 
-// ✅ PATCH update profil bot (personality & instructions)
+/** Tingkat kreativitas yang diterima. Di luar ini → fallback "sedang". */
+const CREATIVITY_LEVELS = ['rendah', 'sedang', 'tinggi'] as const;
+
+// ✅ PATCH update profil bot (personality, instructions & creativity)
 export const updateBotSettings = async (req: Request, res: Response) => {
     try {
-        const { botId, personality, instructions } = req.body;
+        const { botId, personality, instructions, creativity } = req.body;
         const userId = (req as any).user.userId || (req as any).user.id;
 
         if (!botId) {
@@ -51,16 +54,27 @@ export const updateBotSettings = async (req: Request, res: Response) => {
             return res.status(403).json({ status: 'error', message: 'Bot tidak ditemukan atau bukan milik Anda' });
         }
 
+        // Kreativitas hanya diubah bila dikirim; nilai asing diabaikan agar
+        // tidak tersimpan level yang tidak dikenal mesin jawaban.
+        const nextCreativity =
+            typeof creativity === 'string' &&
+            (CREATIVITY_LEVELS as readonly string[]).includes(creativity.toLowerCase())
+                ? creativity.toLowerCase()
+                : undefined;
+
         // Update data bot di database
         const updatedBot = await prisma.bot.update({
             where: { id: Number(botId) },
             data: {
                 personality: personality,       // Menyimpan 'formal', 'casual', 'helpful', dsb.
                 instructions: instructions,     // Menyimpan teks instruksi khusus
+                ...(nextCreativity ? { creativity: nextCreativity } : {}),
             },
         });
 
-        console.log(`✅ [BotController] Bot ID ${botId} diperbarui: personality=${personality}`);
+        console.log(
+            `✅ [BotController] Bot ID ${botId} diperbarui: personality=${personality} creativity=${updatedBot.creativity}`,
+        );
 
         res.status(200).json({
             status: 'success',

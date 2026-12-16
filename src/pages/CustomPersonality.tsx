@@ -5,10 +5,46 @@ import { cn } from "../lib/utils";
 import { updateBotSettings } from "../lib/api";
 import { Badge, Button, Card, Textarea } from "../components/ui";
 
+/**
+ * Tingkat kreativitas gaya jawaban bot.
+ *
+ * Ini mengatur VARIASI PILIHAN KATA (temperature LLM), bukan kebebasan
+ * mengarang fakta — aturan "jawab hanya dari knowledge" tetap berlaku di
+ * semua level. Karena itu rentangnya sengaja rendah–sedang.
+ */
+type CreativityLevel = "rendah" | "sedang" | "tinggi";
+
+const CREATIVITY_LEVELS: {
+  id: CreativityLevel;
+  label: string;
+  percent: number;
+  hint: string;
+}[] = [
+  {
+    id: "rendah",
+    label: "Rendah",
+    percent: 25,
+    hint: "Jawaban paling konsisten dan persis mengikuti data. Cocok untuk harga, jam buka, dan alamat.",
+  },
+  {
+    id: "sedang",
+    label: "Sedang",
+    percent: 55,
+    hint: "Variasi kalimat wajar namun tetap setia pada data. Pilihan paling aman untuk bot UMKM.",
+  },
+  {
+    id: "tinggi",
+    label: "Tinggi",
+    percent: 85,
+    hint: "Kalimat lebih luwes dan hidup. Fakta tetap dari knowledge, tapi variasi kata paling banyak.",
+  },
+];
+
 export const CustomPersonality = () => {
   const navigate = useNavigate();
   const [selectedPreset, setSelectedPreset] = useState("casual");
   const [customPrompt, setCustomPrompt] = useState("");
+  const [creativity, setCreativity] = useState<CreativityLevel>("sedang");
   const [isSaving, setIsSaving] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [botName, setBotName] = useState("Bot Anda");
@@ -38,6 +74,7 @@ export const CustomPersonality = () => {
           if (bot.personality) setSelectedPreset(bot.personality);
           if (bot.instructions) setCustomPrompt(bot.instructions);
           if (bot.nama_bot) setBotName(bot.nama_bot);
+          if (bot.creativity) setCreativity(bot.creativity as CreativityLevel);
         } else {
           console.warn("⚠️ [Profil Bot] Gagal load profile, response:", response.status);
         }
@@ -62,7 +99,7 @@ export const CustomPersonality = () => {
         return;
       }
 
-      const response = await updateBotSettings(Number(activeBotId), selectedPreset, customPrompt);
+      const response = await updateBotSettings(Number(activeBotId), selectedPreset, customPrompt, creativity);
 
       if (response.status === 200) {
         alert("✨ Profil Bot Berhasil Disimpan!");
@@ -221,11 +258,49 @@ export const CustomPersonality = () => {
               <div className="mt-6 space-y-3">
                 <div className="flex justify-between text-[11px] font-semibold uppercase tracking-widest text-neutral-500 dark:text-neutral-400">
                   <span>Kreativitas</span>
-                  <span className="text-accent-blue dark:text-accent-blue-light">Tinggi</span>
+                  <span className="text-accent-blue dark:text-accent-blue-light">
+                    {CREATIVITY_LEVELS.find((level) => level.id === creativity)?.label}
+                  </span>
                 </div>
+
+                {/* Bar visual mengikuti level terpilih (bukan lagi hardcode 3/4). */}
                 <div className="h-2 w-full overflow-hidden rounded-full bg-neutral-100 dark:bg-neutral-800">
-                  <div className="h-full w-3/4 rounded-full bg-gradient-to-r from-accent-blue to-accent-violet" />
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-accent-blue to-accent-violet transition-all duration-300"
+                    style={{ width: `${CREATIVITY_LEVELS.find((level) => level.id === creativity)?.percent ?? 55}%` }}
+                  />
                 </div>
+
+                {/* Pilihan level: bisa diklik, tersimpan ke bot.creativity. */}
+                <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Tingkat kreativitas">
+                  {CREATIVITY_LEVELS.map((level) => {
+                    const isActive = creativity === level.id;
+                    return (
+                      <button
+                        key={level.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={isActive}
+                        onClick={() => setCreativity(level.id)}
+                        className={cn(
+                          "rounded-xl border px-2 py-1.5 text-[11px] font-bold transition-all focus-ring",
+                          isActive
+                            ? "border-accent-blue bg-accent-blue/10 text-accent-blue dark:border-accent-blue/40 dark:bg-accent-blue/15 dark:text-accent-blue-light"
+                            : "border-border-subtle bg-white text-neutral-500 hover:border-accent-blue/30 hover:text-neutral-800 dark:border-neutral-800 dark:bg-neutral-900/40 dark:text-neutral-400 dark:hover:text-neutral-200"
+                        )}
+                      >
+                        {level.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <p className="text-[11px] leading-relaxed text-neutral-500 dark:text-neutral-400">
+                  {CREATIVITY_LEVELS.find((level) => level.id === creativity)?.hint}
+                </p>
+                <p className="text-[10px] leading-relaxed text-neutral-400">
+                  Kreativitas hanya mengatur variasi gaya bahasa. Isi jawaban tetap diambil dari Knowledge Base.
+                </p>
               </div>
 
               <div className="mt-6 flex items-center gap-2 rounded-xl bg-accent-green/5 px-3 py-2.5">

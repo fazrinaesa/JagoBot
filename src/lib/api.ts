@@ -41,11 +41,12 @@ export const getActiveBot = (botId?: number) => {
  * 5.1 Connect Personality Tab
  * Mengupdate Profil Bot dan instruksi khusus
  */
-export const updateBotSettings = (botId: number, personality: string, instructions: string) => {
+export const updateBotSettings = (botId: number, personality: string, instructions: string, creativity?: string) => {
     return api.patch('/bot/settings', {
         botId,
         personality,
-        instructions
+        instructions,
+        ...(creativity ? { creativity } : {}),
     });
 };
 
@@ -172,6 +173,17 @@ export const uploadAvatar = (file: File) => {
 
 export const deleteUserAccount = () => {
     return api.delete('/user/account');
+};
+
+/**
+ * Pusat Bantuan — tiket bantuan.
+ */
+export const createSupportTicket = (data: { subject: string; message: string; category?: string }) => {
+    return api.post('/support/tickets', data);
+};
+
+export const getSupportTickets = () => {
+    return api.get('/support/tickets');
 };
 
 /**

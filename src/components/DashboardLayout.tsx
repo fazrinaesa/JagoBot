@@ -23,7 +23,7 @@ import {
   Users,
   MessageSquareWarning,
 } from "lucide-react";
-import { getUserBots, createProject, getChatLogs, adminGetPlatformNotifications } from "../lib/api";
+import { getUserBots, createProject, getChatLogs, adminGetPlatformNotifications, createSupportTicket } from "../lib/api";
 import { readNotificationSettings, notificationSettingsEvent } from "../lib/notificationSettings";
 import React, { useState, useEffect } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
@@ -31,6 +31,15 @@ import { useTheme } from "../hooks/useTheme";
 import { cn } from "../lib/utils";
 import { Logo } from "./Logo";
 import { Badge, Button, Input, Modal } from "./ui";
+
+/**
+ * Nomor WhatsApp support resmi.
+ *
+ * Ditulis sebagai konstanta supaya nomor tidak lagi bergantung pada env yang
+ * mungkin kosong (sebelumnya jatuh ke mailto dan pengguna tidak mendapat
+ * kanal WhatsApp sama sekali). Format wa.me memakai kode negara tanpa "+".
+ */
+const SUPPORT_WHATSAPP = "6281998422630";
 
 interface SidebarItemProps {
   icon: React.ElementType;
@@ -86,6 +95,12 @@ export const DashboardLayout = ({ children }: { children: React.ReactNode }) => 
   const [hasUnreadChats, setHasUnreadChats] = useState(false);
   const [notificationSettings, setNotificationSettings] = useState(readNotificationSettings);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
+  const [isTicketOpen, setIsTicketOpen] = useState(false);
+  const [ticketSubject, setTicketSubject] = useState("");
+  const [ticketMessage, setTicketMessage] = useState("");
+  const [ticketCategory, setTicketCategory] = useState("umum");
+  const [isTicketSending, setIsTicketSending] = useState(false);
+  const [ticketFeedback, setTicketFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const location = useLocation();
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
@@ -422,7 +437,7 @@ export const DashboardLayout = ({ children }: { children: React.ReactNode }) => 
                     </div>
 
                     <a
-                      href={import.meta.env.VITE_SUPPORT_WHATSAPP ? `https://wa.me/${import.meta.env.VITE_SUPPORT_WHATSAPP}` : "mailto:support@jagobot.com?subject=Bantuan%20WhatsApp%20JagoBot"}
+                      href={`https://wa.me/${SUPPORT_WHATSAPP}`}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="flex items-center gap-3 px-4 py-2.5 text-xs font-medium text-neutral-600 transition-all hover:bg-neutral-50 hover:text-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800/60 dark:hover:text-white"
@@ -431,23 +446,26 @@ export const DashboardLayout = ({ children }: { children: React.ReactNode }) => 
                       Chat WhatsApp Support
                     </a>
 
-                    <a
-                      href="https://github.com/fazrinaesa/JagoBot"
-                      target="_blank"
-                      rel="noopener noreferrer"
+                    <Link
+                      to="/dashboard/docs"
+                      onClick={() => setIsHelpOpen(false)}
                       className="flex items-center gap-3 px-4 py-2.5 text-xs font-medium text-neutral-600 transition-all hover:bg-neutral-50 hover:text-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800/60 dark:hover:text-white"
                     >
                       <Database size={14} className="text-accent-blue" />
                       Dokumentasi JagoBot
-                    </a>
+                    </Link>
 
-                    <a
-                      href="mailto:support@jagobot.com"
-                      className="flex items-center gap-3 px-4 py-2.5 text-xs font-medium text-neutral-600 transition-all hover:bg-neutral-50 hover:text-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800/60 dark:hover:text-white"
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsHelpOpen(false);
+                        setIsTicketOpen(true);
+                      }}
+                      className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-xs font-medium text-neutral-600 transition-all hover:bg-neutral-50 hover:text-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800/60 dark:hover:text-white"
                     >
                       <RefreshCw size={14} className="text-accent-orange" />
                       Kirim Tiket Bantuan
-                    </a>
+                    </button>
                   </div>
                 </>
               )}
@@ -491,7 +509,7 @@ export const DashboardLayout = ({ children }: { children: React.ReactNode }) => 
                     <Link
                       to="/dashboard/notifications"
                       onClick={() => setIsNotificationsOpen(false)}
-                      className="block border-t border-border-subtle p-3 text-center text-[11px] font-semibold uppercase tracking-widest text-neutral-400 transition-colors hover:bg-neutral-50 hover:text-neutral-700 dark:border-neutral-800 dark:hover:bg-neutral-800/40 dark:hover:text-neutral-200"
+                      className="block border-t border-border-subtle p-3 text-center text-[11px] font-bold uppercase tracking-widest text-accent-blue transition-colors hover:bg-accent-blue/5 hover:text-accent-blue-dark dark:border-neutral-800 dark:text-accent-blue-light dark:hover:bg-neutral-800/40"
                     >
                       Lihat Semua Notifikasi
                     </Link>
@@ -652,6 +670,153 @@ export const DashboardLayout = ({ children }: { children: React.ReactNode }) => 
             </Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Modal kirim tiket bantuan */}
+      <Modal
+        open={isTicketOpen}
+        onClose={() => {
+          setIsTicketOpen(false);
+          setTicketFeedback(null);
+        }}
+        title="Kirim Tiket Bantuan"
+        description="Jelaskan kendala Anda, tim JagoBot akan menindaklanjuti."
+        icon={HelpCircle}
+      >
+        {ticketFeedback ? (
+          <div className="space-y-4">
+            <div
+              className={
+                ticketFeedback.type === "success"
+                  ? "rounded-2xl border border-accent-green/25 bg-accent-green/10 p-4 text-sm text-accent-green-dark dark:text-accent-green-light"
+                  : "rounded-2xl border border-accent-pink/25 bg-accent-pink/10 p-4 text-sm text-accent-pink-dark dark:text-accent-pink-light"
+              }
+            >
+              {ticketFeedback.text}
+            </div>
+            <Button
+              type="button"
+              className="w-full"
+              onClick={() => {
+                setIsTicketOpen(false);
+                setTicketFeedback(null);
+              }}
+            >
+              Tutup
+            </Button>
+          </div>
+        ) : (
+          <form
+            onSubmit={async (event) => {
+              event.preventDefault();
+              setIsTicketSending(true);
+              setTicketFeedback(null);
+              try {
+                await createSupportTicket({
+                  subject: ticketSubject.trim(),
+                  message: ticketMessage.trim(),
+                  category: ticketCategory,
+                });
+                setTicketFeedback({
+                  type: "success",
+                  text: "Tiket berhasil dikirim. Tim kami akan menghubungi Anda lewat email terdaftar.",
+                });
+                setTicketSubject("");
+                setTicketMessage("");
+                setTicketCategory("umum");
+              } catch (error: any) {
+                setTicketFeedback({
+                  type: "error",
+                  text:
+                    error?.response?.data?.message ||
+                    "Gagal mengirim tiket. Coba lagi sebentar atau hubungi WhatsApp support.",
+                });
+              } finally {
+                setIsTicketSending(false);
+              }
+            }}
+            className="space-y-4"
+          >
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-neutral-500 dark:text-neutral-400">
+                Kategori
+              </label>
+              <select
+                value={ticketCategory}
+                onChange={(e) => setTicketCategory(e.target.value)}
+                disabled={isTicketSending}
+                className="w-full cursor-pointer rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-800 outline-none transition-all focus:border-accent-blue focus-ring dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100"
+              >
+                <option value="umum">Umum</option>
+                <option value="teknis">Teknis / Error</option>
+                <option value="pembayaran">Pembayaran & Langganan</option>
+                <option value="pengetahuan">Knowledge Base & Jawaban Bot</option>
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-neutral-500 dark:text-neutral-400">
+                Judul Tiket
+              </label>
+              <Input
+                type="text"
+                value={ticketSubject}
+                onChange={(e) => setTicketSubject(e.target.value)}
+                placeholder="Misal: Bot tidak menjawab pertanyaan menu"
+                disabled={isTicketSending}
+                maxLength={160}
+                autoFocus
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-neutral-500 dark:text-neutral-400">
+                Deskripsi Masalah
+              </label>
+              <textarea
+                value={ticketMessage}
+                onChange={(e) => setTicketMessage(e.target.value)}
+                placeholder="Ceritakan langkah yang Anda lakukan, apa yang diharapkan, dan apa yang terjadi."
+                rows={5}
+                disabled={isTicketSending}
+                maxLength={4000}
+                className="w-full resize-none rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-800 outline-none transition-all focus:border-accent-blue focus-ring dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100"
+              />
+              <p className="text-[11px] text-neutral-400">
+                {ticketMessage.trim().length}/4000 karakter
+              </p>
+            </div>
+
+            <div className="flex gap-2.5 pt-1">
+              <Button
+                type="button"
+                variant="secondary"
+                className="flex-1"
+                onClick={() => {
+                  setIsTicketOpen(false);
+                  setTicketFeedback(null);
+                }}
+                disabled={isTicketSending}
+              >
+                Batal
+              </Button>
+              <Button
+                type="submit"
+                className="flex-1"
+                disabled={isTicketSending || ticketSubject.trim().length < 3 || ticketMessage.trim().length < 10}
+              >
+                {isTicketSending ? (
+                  <>
+                    <RefreshCw className="h-4 w-4 animate-spin" />
+                    Mengirim...
+                  </>
+                ) : (
+                  "Kirim Tiket"
+                )}
+              </Button>
+            </div>
+          </form>
+        )}
       </Modal>
     </div>
   );

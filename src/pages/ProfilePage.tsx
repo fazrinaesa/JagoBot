@@ -2,6 +2,7 @@ import { ArrowLeft, User, Mail, Store, Phone, MapPin, Camera, Save, AlertCircle,
 import { useState, useEffect, useRef, type ChangeEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { getUserProfile, updateUserProfile, uploadAvatar, deleteUserAccount } from "../lib/api";
+import { apiBaseUrl } from "../lib/apiBase";
 import { Button, Card, Input, PageHeader, Textarea } from "../components/ui";
 
 export const ProfilePage = () => {
@@ -191,7 +192,7 @@ export const ProfilePage = () => {
                     src={
                       /^https?:\/\//i.test(formData.avatarUrl)
                         ? formData.avatarUrl
-                        : `${import.meta.env.VITE_API_URL || ""}${formData.avatarUrl}`
+                        : `${apiBaseUrl()}${formData.avatarUrl}`
                     }
                     alt="Avatar"
                     className="h-full w-full rounded-full border border-border-subtle bg-white object-cover dark:border-neutral-700"

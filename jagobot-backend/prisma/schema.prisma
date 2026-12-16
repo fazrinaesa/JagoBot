@@ -25,6 +25,7 @@ model User {
   subscriptions Subscription[]
   paymentProofs PaymentProof[]
   apiUsageLogs ApiUsageLog[]
+  supportTickets SupportTicket[]
 }
 
 model Bot {
@@ -34,6 +35,13 @@ model Bot {
   personality     String          @default("Ramah")
   whatsapp_linked Boolean         @default(false)
   instructions    String?
+  /// Tingkat kreativitas gaya jawaban: "rendah" | "sedang" | "tinggi".
+  ///
+  /// Mengatur `temperature` LLM (variasi pilihan kata), BUKAN kebebasan
+  /// mengarang fakta — aturan "jawab hanya dari knowledge" tetap berlaku di
+  /// semua level. Default "sedang" (temperature 0.3) karena paling aman untuk
+  /// bot UMKM berbasis knowledge.
+  creativity      String          @default("sedang")
   user            User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   chatLogs        ChatLog[]
   knowledgeBases  KnowledgeBase[]
@@ -238,4 +246,24 @@ model TelegramUpdate {
   receivedAt     DateTime @default(now())
 
   @@unique([connectionId, updateId])
+}
+
+// ─── PUSAT BANTUAN (tiket) ───
+
+/// Tiket bantuan dari menu "Pusat Bantuan" di dashboard.
+///
+/// Sebelumnya menu itu hanya membuka tautan mailto/wa.me — keluhan pengguna
+/// tidak pernah tercatat. Tabel ini menyimpan tiket agar bisa ditindaklanjuti.
+model SupportTicket {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  subject   String
+  message   String
+  category  String   @default("umum") // "umum" | "teknis" | "pembayaran" | "pengetahuan"
+  status    String   @default("open") // "open" | "closed"
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([status])
 }

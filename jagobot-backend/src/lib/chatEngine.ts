@@ -87,6 +87,22 @@ function describePersonality(value: string): string {
 }
 
 /**
+ * Temperature LLM per tingkat kreativitas bot.
+ *
+ * Hanya mengatur VARIASI PILIHAN KATA, bukan kebebasan mengarang fakta:
+ * aturan "jawab hanya berdasarkan INFORMASI DARI TOKO" berlaku di semua level.
+ * Rentangnya sengaja rendah–sedang agar bot UMKM tetap setia pada knowledge:
+ *  - rendah 0.1 → hampir deterministik, kalimat persis seperti data
+ *  - sedang 0.3 → variasi wajar (default; sama dengan perilaku sebelumnya)
+ *  - tinggi 0.6 → kalimat lebih luwes, tetap dilarang menambah fakta
+ */
+const CREATIVITY_TEMPERATURE: Record<string, number> = {
+    rendah: 0.1,
+    sedang: 0.3,
+    tinggi: 0.6,
+};
+
+/**
  * Susun sapaan lewat LLM — hanya dipakai bila bot punya instruksi khusus.
  *
  * Sapaan template tidak bisa memuat aturan pemilik toko seperti "Panggil saya
@@ -244,6 +260,7 @@ export async function runChatTurn(input: ChatTurnInput): Promise<ChatTurnResult>
             nama_bot: true,
             personality: true,
             instructions: true,
+            creativity: true,
             user: { select: { nama_toko: true } },
         },
     });
@@ -253,6 +270,10 @@ export async function runChatTurn(input: ChatTurnInput): Promise<ChatTurnResult>
     const namaToko = bot.user?.nama_toko || '';
     const gayaBahasa = describePersonality(bot.personality || 'Ramah');
     const instruksiKhusus = bot.instructions?.trim() || DEFAULT_INSTRUCTIONS;
+    // Kreativitas hanya mengatur variasi gaya bahasa (temperature), BUKAN
+    // kebebasan mengarang: aturan "jawab hanya dari knowledge" tetap berlaku.
+    // Default 0.3 = level "sedang" (perilaku sebelum fitur ini ada).
+    const temperature = CREATIVITY_TEMPERATURE[(bot.creativity || '').toLowerCase()] ?? 0.3;
 
     const conversationId = await resolveConversation(input);
 
@@ -479,7 +500,7 @@ TUGAS & ATURAN:
                 ...history,
                 { role: 'user', content: message },
             ],
-            temperature: 0.3,
+            temperature,
             maxTokens: 2048,
         });
 
@@ -503,7 +524,7 @@ TUGAS & ATURAN:
                     { role: 'system', content: systemPrompt },
                     { role: 'user', content: message },
                 ],
-                temperature: 0.3,
+                temperature,
                 maxTokens: 2048,
             });
             cleaned = evaluate(retryRaw, false);

@@ -85,18 +85,35 @@ export const uploadAvatar = async (req: any, res: Response) => {
     const ext = (file.originalname.match(/\.[a-z0-9]+$/i)?.[0] || '.jpg').toLowerCase();
     const fileName = `avatar-${userId}-${Date.now()}${ext}`;
 
+    /**
+     * Simpan ke disk backend.
+     *
+     * Dipakai sebagai fallback bila CDN gagal — sebelumnya kegagalan CDN (502)
+     * langsung membatalkan seluruh upload sehingga pengguna tidak bisa mengganti
+     * foto profil sama sekali. Bukti transfer di `paymentController` sudah
+     * memakai pola fallback yang sama.
+     */
+    const saveLocally = (): string => {
+      const uploadDir = path.join(__dirname, '../../uploads/avatars');
+      fs.mkdirSync(uploadDir, { recursive: true });
+      fs.writeFileSync(path.join(uploadDir, fileName), file.buffer);
+      return `/uploads/avatars/${fileName}`;
+    };
+
     let publicUrl: string;
 
     if (isCdnConfigured()) {
-      // Utama: CDN Kroombox (persisten antar-redeploy).
-      const asset = await uploadToCdn(file.buffer, fileName, file.mimetype);
-      publicUrl = asset.url;
+      try {
+        // Utama: CDN Kroombox (persisten antar-redeploy).
+        const asset = await uploadToCdn(file.buffer, fileName, file.mimetype);
+        publicUrl = asset.url;
+      } catch (cdnError: any) {
+        console.warn('[Avatar] CDN gagal, foto disimpan lokal:', cdnError?.message);
+        publicUrl = saveLocally();
+      }
     } else {
       // Fallback lokal: disk backend, cocok untuk 1 server tanpa CDN.
-      const uploadDir = path.join(__dirname, '../../uploads');
-      fs.mkdirSync(uploadDir, { recursive: true });
-      fs.writeFileSync(path.join(uploadDir, fileName), file.buffer);
-      publicUrl = `/uploads/${fileName}`;
+      publicUrl = saveLocally();
     }
 
     await prisma.user.update({

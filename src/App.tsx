@@ -28,6 +28,7 @@ import { ApiUsagePage } from "./pages/ApiUsagePage";
 import { QuestionsPage } from "./pages/QuestionsPage";
 import { KnowledgeGapsPage } from "./pages/KnowledgeGapsPage";
 import { UsersPage } from "./pages/UsersPage";
+import { DocsPage } from "./pages/DocsPage";
 import { AdminOverviewPage } from "./pages/AdminOverviewPage";
 import { RequireSuperAdmin } from "./components/RequireSuperAdmin";
 import { RequireUser } from "./components/RequireUser";
@@ -99,6 +100,11 @@ export default function App() {
           <Route path="/dashboard/payment" element={
             <DashboardLayout>
               <RequireUser><PaymentPage /></RequireUser>
+            </DashboardLayout>
+          } />
+          <Route path="/dashboard/docs" element={
+            <DashboardLayout>
+              <RequireAuthenticated><DocsPage /></RequireAuthenticated>
             </DashboardLayout>
           } />
           <Route path="/dashboard/admin/payment" element={
