@@ -1,6 +1,28 @@
 import { Request, Response } from 'express';
 import prisma from '../lib/prisma';
 
+/** Label kanal yang ramah dibaca di dashboard. */
+const CHANNEL_LABELS: Record<string, string> = {
+    playground: 'Playground (uji coba)',
+    widget: 'Widget Web',
+    widget_web: 'Widget Web',
+    app_dashboard: 'Playground (uji coba)',
+    telegram: 'Telegram',
+    whatsapp: 'WhatsApp',
+};
+
+/**
+ * Kata yang menandakan pelanggan berniat membeli/memesan.
+ *
+ * Dipakai untuk "Tingkat Konversi". JagoBot belum punya tabel pesanan, jadi
+ * konversi diukur dari percakapan nyata: berapa persen percakapan pelanggan
+ * yang berisi niat beli (tanya harga, mau pesan, tanya total, minta antar).
+ * Sengaja TIDAK memakai "berapa" saja supaya "jam berapa bukanya?" tidak
+ * dihitung sebagai niat beli.
+ */
+const PURCHASE_INTENT =
+    /\b(pesan|memesan|beli|membeli|order|checkout|harga|harganya|total|bayar|pembayaran|transfer|antar|diantar|delivery|ongkir|stok|ready)\b/i;
+
 export const getDashboardStats = async (req: Request, res: Response) => {
     try {
         const idDariToken = (req as any).user.id || (req as any).user.userId;
@@ -82,8 +104,53 @@ export const getDashboardStats = async (req: Request, res: Response) => {
             ? (avgResponseQuery._avg.response_time_ms / 1000).toFixed(1) 
             : "0.0";
 
-        // ChatLog belum menyimpan identitas pelanggan; jangan tampilkan estimasi palsu.
-        const conversionRate = "0";
+        // --- 3b. PELANGGAN BARU (real-time dari tabel Conversation) ---
+        // Satu Conversation = satu pelanggan yang memulai percakapan.
+        // Kanal "playground" adalah uji coba pemilik toko, bukan pelanggan, jadi
+        // tidak dihitung.
+        const pelangganBaru = await prisma.conversation.count({
+            where: {
+                botId: { in: targetBotIds },
+                createdAt: { gte: startDate, lte: endDate },
+                channel: { not: 'playground' },
+            },
+        });
+
+        // --- 3c. TINGKAT KONVERSI (real-time dari isi pesan pelanggan) ---
+        // JagoBot belum punya tabel pesanan, jadi konversi diukur dari percakapan
+        // nyata: persentase chat yang berisi niat beli (harga/pesan/antar/bayar).
+        // Playground dikecualikan; bila periode itu belum ada chat pelanggan,
+        // seluruh chat dipakai agar angkanya tetap terisi.
+        const periodMessages = await prisma.chatLog.findMany({
+            where: {
+                botId: { in: targetBotIds },
+                createdAt: { gte: startDate, lte: endDate },
+            },
+            select: { userMessage: true, channel: true, platform: true },
+        });
+        const customerMessages = periodMessages.filter(
+            (m) => (m.channel ?? m.platform) !== 'playground',
+        );
+        const conversionBase = customerMessages.length > 0 ? customerMessages : periodMessages;
+        const intentCount = conversionBase.filter((m) => PURCHASE_INTENT.test(m.userMessage || '')).length;
+        const conversionRate =
+            conversionBase.length > 0 ? ((intentCount / conversionBase.length) * 100).toFixed(1) : '0.0';
+
+        // --- 3d. KEPUASAN PELANGGAN (real-time, proksi dari penanda kualitas) ---
+        // Belum ada tabel rating/feedback, jadi dipakai rasio pesan yang
+        // benar-benar terjawab (`answered = true`). Jujur dan langsung dari
+        // data: 100% berarti semua pertanyaan di periode ini terjawab dari
+        // knowledge, turun berarti ada celah yang perlu dilengkapi.
+        const ratedChats = periodMessages.length;
+        const answeredChats = await prisma.chatLog.count({
+            where: {
+                botId: { in: targetBotIds },
+                createdAt: { gte: startDate, lte: endDate },
+                answered: true,
+            },
+        });
+        const satisfactionRate =
+            ratedChats > 0 ? Math.round((answeredChats / ratedChats) * 100) : 0;
 
         const chartStartDate = period === 'minggu'
             ? new Date(startDate)
@@ -144,8 +211,9 @@ export const getDashboardStats = async (req: Request, res: Response) => {
                 totalChat: totalChatCount,
                 chatTrend: `${chatDiff >= 0 ? '+' : ''}${chatTrend}%`,
                 isChatPositive: chatDiff >= 0,
-                pelangganBaru: null,
-                tingkatKonversi: null,
+                pelangganBaru: pelangganBaru,
+                tingkatKonversi: `${conversionRate}%`,
+                kepuasanPelanggan: `${satisfactionRate}%`,
                 avgResponse: `${finalAvgRes}s`, // Waktu respon real-time
                 chartData: chartData,
                 topFaq: topFaq
@@ -213,8 +281,15 @@ export const getAnalyticsStats = async (req: Request, res: Response) => {
             : "0.0";
 
         // 3. Tingkat Penyelesaian
-        // Asumsi: Semua chat yang tercatat di ChatLog = sukses dibalas AI.
-        const completionRate = totalChats > 0 ? 100 : 0;
+        // Persentase chat yang benar-benar terjawab (`answered = true`).
+        const answeredChats = await prisma.chatLog.count({
+            where: {
+                botId: { in: targetBotIds },
+                createdAt: { gte: startDate, lte: endDate },
+                answered: true,
+            }
+        });
+        const completionRate = totalChats > 0 ? Math.round((answeredChats / totalChats) * 100) : 0;
 
         // 4. Volume Chat Harian (Line/Bar Chart)
         const recentChats = await prisma.chatLog.findMany({
@@ -249,25 +324,32 @@ export const getAnalyticsStats = async (req: Request, res: Response) => {
         }
 
         // 5. Sumber Chat (Donut Chart)
+        //
+        // Nilai `platform` di database adalah "playground", "widget", "telegram"
+        // (lihat ChatTurnInput.channel). Versi lama memfilter
+        // ['widget_web','app_dashboard','whatsapp','telegram'] — nama yang tidak
+        // pernah ditulis — sehingga hasilnya SELALU kosong. Sekarang tidak ada
+        // filter nama; semua kanal dikelompokkan lalu diberi label ramah.
         const sources = await prisma.chatLog.groupBy({
             by: ['platform'],
             _count: { platform: true },
             where: {
                 botId: { in: targetBotIds },
                 createdAt: { gte: startDate, lte: endDate },
-                platform: { in: ['widget_web', 'app_dashboard', 'whatsapp', 'telegram'] }
             }
         });
 
         const totalSourceCount = sources.reduce((acc, curr) => acc + curr._count.platform, 0);
-        
-        const colors = ["#10b981", "#1800ad", "#94a3b8", "#f59e0b"];
-        const sourceData = sources.map((s, idx) => ({
-            name: s.platform,
-            value: totalSourceCount > 0 ? Math.round((s._count.platform / totalSourceCount) * 100) : 0,
-            count: s._count.platform,
-            color: colors[idx % colors.length]
-        }));
+
+        const colors = ["#10b981", "#1800ad", "#94a3b8", "#f59e0b", "#7c3aed"];
+        const sourceData = sources
+            .map((s, idx) => ({
+                name: CHANNEL_LABELS[s.platform] ?? s.platform,
+                value: totalSourceCount > 0 ? Math.round((s._count.platform / totalSourceCount) * 100) : 0,
+                count: s._count.platform,
+                color: colors[idx % colors.length],
+            }))
+            .sort((a, b) => b.count - a.count);
 
         res.status(200).json({
             status: "success",

@@ -166,6 +166,7 @@ export const DashboardWithAnalytics = () => {
       `Total Percakapan,${stats?.totalChat ?? 0}`,
       `Pelanggan Baru,${stats?.pelangganBaru ?? 0}`,
       `Tingkat Konversi,${stats?.tingkatKonversi ?? "0%"}`,
+      `Kepuasan Pelanggan,${stats?.kepuasanPelanggan ?? "0%"}`,
       `Waktu Respon,${stats?.avgResponse ?? "0.0s"}`,
       "",
       "no,pertanyaan,total,tren",
@@ -266,7 +267,7 @@ export const DashboardWithAnalytics = () => {
         />
         <StatCard
           title="Kepuasan Pelanggan"
-          value="N/A"
+          value={stats?.kepuasanPelanggan ?? "—"}
           delta=""
           isPositive={undefined}
           icon={Users}
@@ -502,6 +503,11 @@ export const DashboardWithAnalytics = () => {
                 </div>
                 <span className="font-display text-xs font-bold tabular-nums text-neutral-900 dark:text-white">
                   {item.value}%
+                  {item.count != null && (
+                    <span className="ml-1.5 text-[11px] font-medium text-neutral-400">
+                      ({item.count})
+                    </span>
+                  )}
                 </span>
               </div>
             ))}

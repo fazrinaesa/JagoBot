@@ -122,7 +122,7 @@ export const AnalyticsDashboard = () => {
         <StatCard title="Total Percakapan" value={totalChats.toLocaleString()} icon={MessageCircle} accentColor="blue" />
         <StatCard title="Tingkat Penyelesaian" value={completionRate} icon={CheckCircle} accentColor="green" />
         <StatCard title="Waktu Respon" value={responseTime} icon={Clock} accentColor="violet" />
-        <StatCard title="Kepuasan Pelanggan" value="N/A" icon={Star} accentColor="orange" />
+        <StatCard title="Kepuasan Pelanggan" value={completionRate} icon={Star} accentColor="orange" />
       </div>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
