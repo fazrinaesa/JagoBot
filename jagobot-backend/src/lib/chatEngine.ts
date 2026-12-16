@@ -26,8 +26,9 @@ import {
     stripNotFoundSentences,
 } from './answerQuality';
 import { findBestMatch, splitIntoEntries, type KnowledgeEntry } from './knowledgeMatch';
+import { runAgent, type AgentStep } from './agentEngine';
 
-export type AnswerSource = 'knowledge' | 'greeting' | 'fallback' | 'error';
+export type AnswerSource = 'knowledge' | 'greeting' | 'fallback' | 'error' | 'agent';
 
 export type FailReason =
     | 'no_knowledge'
@@ -58,6 +59,8 @@ export interface ChatTurnResult {
     matchScore: number | null;
     responseTimeMs: number;
     chatLogId: number;
+    /** Langkah tool yang dijalankan agen (kosong bila bot bukan mode agen). */
+    agentSteps: AgentStep[];
 }
 
 /** Jumlah giliran (pesan) riwayat yang dikirim ke LLM. 6 = 3 pasang tanya-jawab. */
@@ -261,6 +264,7 @@ export async function runChatTurn(input: ChatTurnInput): Promise<ChatTurnResult>
             personality: true,
             instructions: true,
             creativity: true,
+            agenticEnabled: true,
             user: { select: { nama_toko: true } },
         },
     });
@@ -328,6 +332,7 @@ export async function runChatTurn(input: ChatTurnInput): Promise<ChatTurnResult>
             matchScore: null,
             responseTimeMs: Date.now() - started,
             chatLogId: log.id,
+            agentSteps: [],
         };
     }
 
@@ -367,6 +372,7 @@ export async function runChatTurn(input: ChatTurnInput): Promise<ChatTurnResult>
             matchScore: 0,
             responseTimeMs: Date.now() - started,
             chatLogId: log.id,
+            agentSteps: [],
         };
     }
 
@@ -409,10 +415,11 @@ TUGAS & ATURAN:
 11. Tulis balasan sebagai teks polos. Jangan memakai markdown seperti **, ##, atau garis bawah; untuk daftar cukup tanda "-" di awal baris.
 `.trim();
 
-    let reply: string;
+    let reply = '';
     let source: AnswerSource = 'knowledge';
     let failReason: FailReason | null = null;
     let answered = true;
+    let agentSteps: AgentStep[] = [];
 
     /**
      * Bukti jawaban bersumber dari pengetahuan: bagian knowledge yang paling
@@ -494,6 +501,63 @@ TUGAS & ATURAN:
     };
 
     try {
+        /**
+         * Mode agen (Agentic AI): bot boleh memanggil tool sebelum menjawab.
+         *
+         * Hanya aktif bila `bot.agenticEnabled` true — default false sehingga
+         * perilaku bot lama TIDAK berubah sama sekali. Jawaban agen yang
+         * memakai tool aksi (mis. catat_pesanan) tidak diperiksa
+         * `isAnswerRelevant` karena isinya laporan aksi, bukan kutipan knowledge.
+         */
+        if (bot.agenticEnabled) {
+            const run = await runAgent({
+                botId: input.botId,
+                sessionKey: input.sessionKey,
+                message,
+                history,
+                systemPrompt: `${systemPrompt}
+
+KEMAMPUAN AGEN (alat yang boleh Anda panggil):
+Anda boleh memanggil alat berikut lewat mekanisme tool calling:
+- cek_menu: cari harga produk di knowledge. WAJIB dipanggil sebelum menyebut harga.
+- catat_pesanan: catat pesanan pelanggan. Harga diambil otomatis dari knowledge.
+- cek_status_pesanan: cek status pesanan terakhir pelanggan ini.
+- buat_tiket_bantuan: buat tiket ke admin toko.
+- eskalasi_ke_admin: alihkan ke admin manusia.
+
+ATURAN AGEN:
+1. Jangan pernah menyebut harga sendiri — panggil cek_menu dulu, lalu pakai angka dari hasilnya.
+2. Panggil catat_pesanan hanya bila pelanggan JELAS ingin memesan (ada produk + jumlah).
+3. Setelah alat dijalankan, sampaikan hasilnya dengan ringkas dan jujur (mis. nomor pesanan).
+4. Jangan mengarang hasil alat. Bila alat menolak (produk tidak ada di menu), sampaikan apa adanya.
+5. Tetap jawab hanya berdasarkan INFORMASI DARI TOKO untuk fakta produk, harga, dan layanan.`,
+                temperature,
+                customerName: input.customerName,
+                channel: input.channel,
+            });
+            agentSteps = run.steps;
+
+            const acted = run.steps.some(
+                (step) => step.ok && step.tool !== 'cek_menu',
+            );
+
+            if (run.reply && acted) {
+                reply = run.reply;
+                source = 'agent';
+                failReason = null;
+                answered = true;
+            } else if (run.reply && run.steps.length > 0) {
+                // Hanya memanggil tool baca (cek_menu) → tetap lewat guard
+                // knowledge seperti jawaban biasa.
+                const cleanedAgent = evaluate(run.reply, true);
+                if (cleanedAgent) {
+                    reply = cleanedAgent;
+                    source = 'agent';
+                }
+            }
+        }
+
+        if (!reply) {
         const raw = await generateChatCompletion({
             messages: [
                 { role: 'system', content: systemPrompt },
@@ -540,6 +604,7 @@ TUGAS & ATURAN:
             // → pertanyaannya memang belum tercakup (celah pengetahuan).
             if (failReason === 'low_relevance') failReason = 'no_knowledge';
         }
+        }
     } catch (error: any) {
         console.error('[Chat] LLM gagal:', error?.message || error);
         reply = FALLBACK_TEMPLATE(namaBot, namaToko);
@@ -578,5 +643,6 @@ TUGAS & ATURAN:
         matchScore: matchConfidence,
         responseTimeMs: Date.now() - started,
         chatLogId: log.id,
+        agentSteps,
     };
 }

@@ -30,6 +30,7 @@ import { KnowledgeGapsPage } from "./pages/KnowledgeGapsPage";
 import { UsersPage } from "./pages/UsersPage";
 import { DocsPage } from "./pages/DocsPage";
 import { IntegrationDocsPage } from "./pages/IntegrationDocsPage";
+import { OrdersPage } from "./pages/OrdersPage";
 import { AdminOverviewPage } from "./pages/AdminOverviewPage";
 import { RequireSuperAdmin } from "./components/RequireSuperAdmin";
 import { RequireUser } from "./components/RequireUser";
@@ -111,6 +112,11 @@ export default function App() {
           <Route path="/dashboard/integration/docs" element={
             <DashboardLayout>
               <RequireAuthenticated><IntegrationDocsPage /></RequireAuthenticated>
+            </DashboardLayout>
+          } />
+          <Route path="/dashboard/orders" element={
+            <DashboardLayout>
+              <RequireAuthenticated><OrdersPage /></RequireAuthenticated>
             </DashboardLayout>
           } />
           <Route path="/dashboard/admin/payment" element={

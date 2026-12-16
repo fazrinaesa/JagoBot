@@ -75,6 +75,8 @@ export const handleIncomingChat = async (req: Request, res: Response) => {
                 failReason: turn.failReason,
                 matchedKnowledgeTitle: turn.matchedKnowledgeTitle,
                 matchScore: turn.matchScore,
+                // Jejak langkah agen (kosong bila bot bukan mode agen).
+                agentSteps: turn.agentSteps,
             },
         });
     } catch (error: any) {

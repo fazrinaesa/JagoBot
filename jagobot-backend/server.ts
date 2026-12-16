@@ -17,6 +17,7 @@ import sheetsRoutes from './src/routes/sheetsRoutes';
 import telegramRoutes from './src/routes/telegramRoutes';
 import adminRoutes from './src/routes/adminRoutes';
 import supportRoutes from './src/routes/supportRoutes';
+import agentRoutes from './src/routes/agentRoutes';
 import { startSheetPolling } from './src/lib/googleSheets';
 import { startTelegramPolling } from './src/controllers/telegramController';
 
@@ -74,6 +75,7 @@ app.use('/api/sheets', sheetsRoutes);
 app.use('/api/telegram', telegramRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/support', supportRoutes);
+app.use('/api/agent', agentRoutes);
 app.use('/api/health', (_req, res) => {
     res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });

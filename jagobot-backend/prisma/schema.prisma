@@ -42,12 +42,17 @@ model Bot {
   /// semua level. Default "sedang" (temperature 0.3) karena paling aman untuk
   /// bot UMKM berbasis knowledge.
   creativity      String          @default("sedang")
+  /// Mengaktifkan mode agen (tool calling): bot boleh memanggil alat seperti
+  /// catat_pesanan / cek_status_pesanan. Default false agar perilaku lama aman.
+  agenticEnabled  Boolean         @default(false)
   user            User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   chatLogs        ChatLog[]
   knowledgeBases  KnowledgeBase[]
   sheetsConnections GoogleSheetsConnection[]
   telegramConnection TelegramConnection?
   conversations   Conversation[]
+  orders          Order[]
+  agentActions    AgentAction[]
 }
 
 model KnowledgeBase {
@@ -266,4 +271,56 @@ model SupportTicket {
 
   @@index([userId, createdAt])
   @@index([status])
+}
+
+// ─── AGENTIC AI (tool calling) ───
+
+/// Pesanan yang dicatat agen dari percakapan pelanggan.
+///
+/// Harga TIDAK datang dari LLM: `catat_pesanan` mencocokkan nama produk ke
+/// knowledge bot lalu memakai harga di dokumen. Total dihitung di server.
+model Order {
+  id           Int         @id @default(autoincrement())
+  botId        Int
+  /// Kunci sesi percakapan asal pesanan (Widget: localStorage, Telegram: chat id).
+  sessionKey   String
+  customerName String?
+  status       String      @default("pending") // "pending" | "confirmed" | "cancelled"
+  total        Int         @default(0)         // rupiah
+  note         String?
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+  bot          Bot         @relation(fields: [botId], references: [id], onDelete: Cascade)
+  items        OrderItem[]
+
+  @@index([botId, sessionKey])
+  @@index([botId, status])
+}
+
+model OrderItem {
+  id        Int    @id @default(autoincrement())
+  orderId   Int
+  product   String
+  qty       Int    @default(1)
+  unitPrice Int?
+  lineTotal Int?
+  order     Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+}
+
+/// Jejak audit tiap pemanggilan tool oleh agen.
+///
+/// Tanpa ini klaim "agentic" tidak bisa dibuktikan: dashboard butuh catatan
+/// tool apa yang dipanggil, argumennya, dan hasilnya.
+model AgentAction {
+  id        Int      @id @default(autoincrement())
+  botId     Int
+  chatLogId Int?
+  tool      String
+  arguments String
+  result    String
+  ok        Boolean  @default(true)
+  createdAt DateTime @default(now())
+  bot       Bot      @relation(fields: [botId], references: [id], onDelete: Cascade)
+
+  @@index([botId, createdAt])
 }

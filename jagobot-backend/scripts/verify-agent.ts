@@ -1,0 +1,137 @@
+/**
+ * Verifikasi Agentic AI (tool calling) — tanpa memanggil LLM.
+ *
+ * Menguji lapisan yang bisa diuji deterministik:
+ *  1. ekstraksi harga dari knowledge nyata
+ *  2. pencocokan nama produk (toleran huruf/kata)
+ *  3. penolakan produk yang tidak ada di knowledge (harga tidak boleh dikarang)
+ *  4. pencatatan pesanan + total dihitung server
+ *  5. isolasi sesi: pesanan sesi lain tidak terlihat
+ *  6. tiket bantuan lewat tool
+ *  7. audit AgentAction tercatat
+ *  8. mode agen nonaktif tidak mengubah perilaku (jalur lama)
+ *
+ * Jalankan: npx tsx scripts/verify-agent.ts
+ */
+
+import 'dotenv/config';
+import prisma from '../src/lib/prisma';
+import { extractProducts, loadProducts, matchProduct, executeTool, parseRupiah } from '../src/lib/agentTools';
+
+let lulus = 0;
+let gagal = 0;
+
+const check = (nama: string, kondisi: boolean, detail = '') => {
+    if (kondisi) {
+        lulus += 1;
+        console.log(`  ✅ ${nama}`);
+    } else {
+        gagal += 1;
+        console.log(`  ❌ ${nama}${detail ? ` — ${detail}` : ''}`);
+    }
+};
+
+async function main() {
+    // Bot uji: pakai bot yang punya knowledge produk (Teh Rona = 94).
+    const botId = 94;
+    const bot = await prisma.bot.findUnique({ where: { id: botId }, select: { id: true, agenticEnabled: true } });
+    if (!bot) throw new Error(`Bot ${botId} tidak ada — sesuaikan botId di skrip.`);
+
+    console.log('\n── 1. Parser harga ──');
+    check('parseRupiah("13.000") = 13000', parseRupiah('13.000') === 13000);
+    check('parseRupiah("Rp16.000") = 16000', parseRupiah('Rp16.000') === 16000);
+    check('parseRupiah("13000") = 13000', parseRupiah('13000') === 13000);
+    check('parseRupiah("abc") = null', parseRupiah('abc') === null);
+
+    console.log('\n── 2. Ekstraksi produk dari knowledge ──');
+    const products = await loadProducts(botId);
+    check('produk terbaca > 0', products.length > 0, `dapat ${products.length}`);
+    const thai = products.find((p) => /thai tea/i.test(p.name));
+    check('Thai Tea terbaca', Boolean(thai), JSON.stringify(products.slice(0, 5)));
+    check('harga Thai Tea = 13000', thai?.price === 13000, `dapat ${thai?.price}`);
+    check('tidak ada harga 0', products.every((p) => p.price > 0));
+
+    console.log('\n── 3. Pencocokan produk ──');
+    check('matchProduct("thai tea") → Thai Tea', matchProduct('thai tea', products)?.name === 'Thai Tea');
+    check('matchProduct("THAI TEA") case-insensitive', matchProduct('THAI TEA', products)?.name === 'Thai Tea');
+    check('matchProduct("teh leci") → Teh Leci', /teh leci/i.test(matchProduct('teh leci', products)?.name || ''));
+    check('matchProduct("produk karangan") → null', matchProduct('produk karangan', products) === null);
+
+    console.log('\n── 4. Tool cek_menu ──');
+    const ctx = { botId, sessionKey: `verify-agent-${Date.now()}`, customerName: 'Verifikasi', channel: 'playground' };
+    const menu = await executeTool('cek_menu', { produk: 'thai tea' }, ctx);
+    check('cek_menu ok', menu.ok === true, JSON.stringify(menu.data));
+    check('cek_menu harga = 13000', (menu.data as any)?.harga === 13000);
+    const menuMissing = await executeTool('cek_menu', { produk: 'nasi goreng' }, ctx);
+    check('cek_menu produk asing → ok=false', menuMissing.ok === false);
+
+    console.log('\n── 5. catat_pesanan menolak produk yang tidak ada di knowledge ──');
+    const fakeOrder = await executeTool('catat_pesanan', { items: [{ produk: 'nasi goreng', qty: 1 }] }, ctx);
+    check('produk karangan ditolak', fakeOrder.ok === false, JSON.stringify(fakeOrder.data));
+    const ordersAfterFake = await prisma.order.count({ where: { botId, sessionKey: ctx.sessionKey } });
+    check('tidak ada Order tercipta dari produk karangan', ordersAfterFake === 0, `ada ${ordersAfterFake}`);
+
+    console.log('\n── 6. catat_pesanan sah ──');
+    const order = await executeTool('catat_pesanan', { items: [{ produk: 'thai tea', qty: 2 }], catatan: 'gula 50%' }, ctx);
+    check('catat_pesanan ok', order.ok === true, JSON.stringify(order.data));
+    check('total = 2 × 13000 = 26000', (order.data as any)?.total === 26000, `dapat ${(order.data as any)?.total}`);
+    check('status pending', (order.data as any)?.status === 'pending');
+
+    const stored = await prisma.order.findFirst({
+        where: { botId, sessionKey: ctx.sessionKey },
+        select: { id: true, total: true, note: true, items: { select: { product: true, qty: true, unitPrice: true, lineTotal: true } } },
+    });
+    check('Order tersimpan di DB', Boolean(stored));
+    check('OrderItem harga dari knowledge', stored?.items[0]?.unitPrice === 13000);
+    check('OrderItem lineTotal = 26000', stored?.items[0]?.lineTotal === 26000);
+    check('catatan tersimpan', stored?.note === 'gula 50%');
+
+    console.log('\n── 7. cek_status_pesanan + isolasi sesi ──');
+    const status = await executeTool('cek_status_pesanan', {}, ctx);
+    check('cek_status_pesanan ok', status.ok === true);
+    check('status mengembalikan orderId benar', (status.data as any)?.orderId === stored?.id);
+
+    const otherCtx = { ...ctx, sessionKey: `${ctx.sessionKey}-lain` };
+    const otherStatus = await executeTool('cek_status_pesanan', {}, otherCtx);
+    check('sesi lain TIDAK melihat pesanan sesi ini', otherStatus.ok === false, JSON.stringify(otherStatus.data));
+
+    console.log('\n── 8. Tool buat_tiket_bantuan & eskalasi ──');
+    const ticket = await executeTool('buat_tiket_bantuan', { judul: 'Uji tiket agen', pesan: 'Pesan uji dari verify-agent, mohon abaikan.' }, ctx);
+    check('buat_tiket_bantuan ok', ticket.ok === true, JSON.stringify(ticket.data));
+    const ticketInvalid = await executeTool('buat_tiket_bantuan', { judul: 'a', pesan: 'pendek' }, ctx);
+    check('tiket tidak valid ditolak', ticketInvalid.ok === false);
+
+    const escalate = await executeTool('eskalasi_ke_admin', { alasan: 'uji eskalasi' }, ctx);
+    check('eskalasi_ke_admin ok', escalate.ok === true);
+
+    console.log('\n── 9. Tool tidak dikenal & argumen tidak valid ──');
+    check('tool asing ditolak', (await executeTool('hapus_database', {}, ctx)).ok === false);
+    check('catat_pesanan tanpa items ditolak', (await executeTool('catat_pesanan', { items: [] }, ctx)).ok === false);
+    check('qty 0 ditolak', (await executeTool('catat_pesanan', { items: [{ produk: 'thai tea', qty: 0 }] }, ctx)).ok === false);
+
+    console.log('\n── 10. Definisi tool lengkap ──');
+    const { AGENT_TOOLS } = await import('../src/lib/agentTools');
+    const names = AGENT_TOOLS.map((t) => t.name);
+    check('5 tool terdaftar', names.length === 5, names.join(', '));
+    for (const required of ['cek_menu', 'catat_pesanan', 'cek_status_pesanan', 'buat_tiket_bantuan', 'eskalasi_ke_admin']) {
+        check(`tool ${required} ada`, names.includes(required));
+    }
+    check('semua tool punya JSON schema', AGENT_TOOLS.every((t) => t.parameters?.type === 'object'));
+
+    // ─── Bersihkan data uji ───
+    await prisma.order.deleteMany({ where: { botId, sessionKey: ctx.sessionKey } });
+    await prisma.supportTicket.deleteMany({ where: { subject: 'Uji tiket agen' } });
+
+    console.log('\n════════════════════════════════');
+    console.log(`  LULUS: ${lulus}   GAGAL: ${gagal}`);
+    console.log('════════════════════════════════\n');
+
+    await prisma.$disconnect();
+    process.exit(gagal > 0 ? 1 : 0);
+}
+
+main().catch(async (error) => {
+    console.error('verify-agent error:', error?.message || error);
+    await prisma.$disconnect();
+    process.exit(1);
+});

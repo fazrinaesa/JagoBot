@@ -45,6 +45,7 @@ export const CustomPersonality = () => {
   const [selectedPreset, setSelectedPreset] = useState("casual");
   const [customPrompt, setCustomPrompt] = useState("");
   const [creativity, setCreativity] = useState<CreativityLevel>("sedang");
+  const [agenticEnabled, setAgenticEnabled] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [botName, setBotName] = useState("Bot Anda");
@@ -75,6 +76,7 @@ export const CustomPersonality = () => {
           if (bot.instructions) setCustomPrompt(bot.instructions);
           if (bot.nama_bot) setBotName(bot.nama_bot);
           if (bot.creativity) setCreativity(bot.creativity as CreativityLevel);
+          setAgenticEnabled(Boolean(bot.agenticEnabled));
         } else {
           console.warn("⚠️ [Profil Bot] Gagal load profile, response:", response.status);
         }
@@ -99,7 +101,7 @@ export const CustomPersonality = () => {
         return;
       }
 
-      const response = await updateBotSettings(Number(activeBotId), selectedPreset, customPrompt, creativity);
+      const response = await updateBotSettings(Number(activeBotId), selectedPreset, customPrompt, creativity, agenticEnabled);
 
       if (response.status === 200) {
         alert("✨ Profil Bot Berhasil Disimpan!");
@@ -310,6 +312,44 @@ export const CustomPersonality = () => {
                 </span>
               </div>
             </div>
+          </Card>
+
+          {/* Mode agen (Agentic AI) */}
+          <Card className="p-6">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="font-display text-sm font-bold tracking-tight text-neutral-900 dark:text-white">
+                  Mode Agen (Agentic AI)
+                </h3>
+                <p className="mt-1 text-[11px] leading-relaxed text-neutral-500 dark:text-neutral-400">
+                  Bot boleh memanggil alat: cek menu, catat pesanan, cek status pesanan, buat tiket,
+                  dan eskalasi ke admin. Harga tetap diambil dari Knowledge Base.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={agenticEnabled}
+                aria-label="Mode Agen"
+                onClick={() => setAgenticEnabled((prev) => !prev)}
+                className={cn(
+                  "relative mt-0.5 h-6 w-11 shrink-0 rounded-full transition-colors focus-ring",
+                  agenticEnabled ? "bg-accent-blue" : "bg-neutral-300 dark:bg-neutral-700"
+                )}
+              >
+                <span
+                  className={cn(
+                    "absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform",
+                    agenticEnabled ? "translate-x-5" : "translate-x-0.5"
+                  )}
+                />
+              </button>
+            </div>
+            <p className="mt-3 text-[10px] leading-relaxed text-neutral-400">
+              {agenticEnabled
+                ? "Aktif — agen akan memutuskan sendiri kapan memanggil alat, dan jejak langkahnya tampil di Playground."
+                : "Nonaktif — bot hanya menjawab dari knowledge seperti biasa."}
+            </p>
           </Card>
 
           <Button onClick={handleSave} disabled={isSaving} className="w-full py-3.5 text-sm">

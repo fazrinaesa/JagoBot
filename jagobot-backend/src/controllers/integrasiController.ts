@@ -85,6 +85,7 @@ export const handlePublicChat = async (req: Request, res: Response) => {
                 failReason: turn.failReason,
                 matchedKnowledgeTitle: turn.matchedKnowledgeTitle,
                 matchScore: turn.matchScore,
+                agentSteps: turn.agentSteps,
             },
         });
     } catch (error: any) {

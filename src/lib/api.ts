@@ -41,13 +41,33 @@ export const getActiveBot = (botId?: number) => {
  * 5.1 Connect Personality Tab
  * Mengupdate Profil Bot dan instruksi khusus
  */
-export const updateBotSettings = (botId: number, personality: string, instructions: string, creativity?: string) => {
+export const updateBotSettings = (
+    botId: number,
+    personality: string,
+    instructions: string,
+    creativity?: string,
+    agenticEnabled?: boolean,
+) => {
     return api.patch('/bot/settings', {
         botId,
         personality,
         instructions,
         ...(creativity ? { creativity } : {}),
+        ...(typeof agenticEnabled === 'boolean' ? { agenticEnabled } : {}),
     });
+};
+
+/** Agentic AI — pesanan & jejak aksi tool. */
+export const getAgentOrders = (botId: number, status?: string) => {
+    return api.get(`/agent/orders?botId=${botId}${status ? `&status=${status}` : ''}`);
+};
+
+export const updateAgentOrderStatus = (orderId: number, status: 'pending' | 'confirmed' | 'cancelled') => {
+    return api.patch(`/agent/orders/${orderId}`, { status });
+};
+
+export const getAgentActions = (botId: number) => {
+    return api.get(`/agent/actions?botId=${botId}`);
 };
 
 /**

@@ -22,6 +22,7 @@ import {
   MessageCircleQuestion,
   Users,
   MessageSquareWarning,
+  ShoppingBag,
 } from "lucide-react";
 import { getUserBots, createProject, getChatLogs, adminGetPlatformNotifications, createSupportTicket } from "../lib/api";
 import { readNotificationSettings, notificationSettingsEvent } from "../lib/notificationSettings";
@@ -84,6 +85,7 @@ const pageBgRoutes: Record<string, string> = {
   "/dashboard/notifications": "page-bg-minimal",
   "/dashboard/docs": "page-bg-minimal",
   "/dashboard/integration/docs": "page-bg-minimal",
+  "/dashboard/orders": "page-bg-minimal",
   "/dashboard/payment": "page-bg-payment",
   "/dashboard/admin/payment": "page-bg-minimal",
   "/dashboard/playground": "page-bg-playground",
@@ -298,6 +300,7 @@ export const DashboardLayout = ({ children }: { children: React.ReactNode }) => 
         { icon: MessageSquareWarning, label: "Celah Pengetahuan", href: "/dashboard/gaps" },
         { icon: Bot, label: "Profil Bot", href: "/dashboard/personality" },
         { icon: MessageSquare, label: "Playground", href: "/dashboard/playground" },
+        { icon: ShoppingBag, label: "Pesanan", href: "/dashboard/orders" },
         { icon: Settings, label: "Integrasi", href: "/dashboard/integration" },
         { icon: CreditCard, label: "Pembayaran", href: "/dashboard/payment" },
       ];
@@ -311,6 +314,7 @@ export const DashboardLayout = ({ children }: { children: React.ReactNode }) => 
     "/dashboard/personality": { title: "Profil Bot", subtitle: "Atur gaya bicara & kepribadian bot" },
     "/dashboard/playground": { title: "Playground", subtitle: "Uji coba respon bot Anda" },
     "/dashboard/integration": { title: "Integrasi", subtitle: "Hubungkan channel komunikasi bisnis" },
+    "/dashboard/orders": { title: "Pesanan", subtitle: "Pesanan yang dicatat agen dari percakapan" },
     "/dashboard/api": { title: "Manajemen API", subtitle: "Kelola kunci API untuk integrasi eksternal" },
     "/dashboard/analytics": { title: "Analitik", subtitle: "Pantau performa chatbot Anda" },
     "/dashboard/payment": { title: "Pembayaran", subtitle: "Kelola paket & langganan Anda" },

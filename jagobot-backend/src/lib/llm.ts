@@ -379,3 +379,199 @@ export const llmHealthCheck = async (): Promise<{ chat: string; embedding: strin
 
     return result;
 };
+
+// ─── Tool calling (Agentic AI) ───
+
+export interface ToolDef {
+    name: string;
+    description: string;
+    parameters: Record<string, any>; // JSON Schema
+}
+
+export interface ToolCall {
+    id: string;
+    name: string;
+    arguments: string; // JSON string
+}
+
+export interface ChatWithToolsResult {
+    content: string | null;
+    toolCalls: ToolCall[];
+    /**
+     * Gemini saja: parts mentah dari balasan model (memuat `thoughtSignature`).
+     * Wajib dikirim balik apa adanya pada giliran berikutnya — tanpa itu Gemini
+     * 3 menolak dengan "Function call is missing a thought_signature".
+     */
+    geminiParts?: any[];
+}
+
+export interface ChatWithToolsOptions {
+    messages: any[];
+    tools: ToolDef[];
+    temperature?: number;
+    maxTokens?: number;
+    /** Gemini: system instruction terpisah dari `contents`. */
+    systemInstruction?: string;
+    /** Gemini: riwayat percakapan dalam format `contents`. */
+    geminiContents?: any[];
+}
+
+/**
+ * Panggil LLM dengan daftar tool (function calling).
+ *
+ * Jalur utama: OpenAI-compatible (9router / provider DB). Bila tidak ada
+ * provider OpenAI-compatible, dipakai Gemini function calling (SDK
+ * @google/generative-ai). Gemini butuh riwayat dalam format `contents`
+ * tersendiri, jadi jalur ini menerima `contents` siap pakai dari agentEngine.
+ *
+ * Bila semua gagal, jatuh ke jawaban teks biasa (toolCalls: []) supaya bot
+ * tetap menjawab — agen tidak boleh mematikan chatbot.
+ */
+export const chatWithTools = async (opts: ChatWithToolsOptions): Promise<ChatWithToolsResult> => {
+    const nineRouter = getNineRouter();
+    const dbProviders = await getDbProviders();
+
+    const openAiProviders: { client: OpenAI; model: string; temperature?: number; maxTokens?: number }[] = [];
+
+    for (const p of dbProviders) {
+        if (p.provider === 'gemini') continue;
+        const apiKey = decryptKey(p.apiKeyEnc);
+        if (!apiKey) continue;
+        openAiProviders.push({
+            client: new OpenAI({
+                baseURL: (p.baseUrl || '').replace(/\/$/, ''),
+                apiKey,
+                timeout: GEMINI_TIMEOUT_MS,
+                maxRetries: 0,
+            }),
+            model: p.model,
+            temperature: p.temperature ?? opts.temperature,
+            maxTokens: p.maxTokens ?? opts.maxTokens,
+        });
+    }
+
+    if (nineRouter) {
+        openAiProviders.push({
+            client: nineRouter,
+            model: getChatModel(),
+            temperature: opts.temperature,
+            maxTokens: opts.maxTokens,
+        });
+    }
+
+    let lastErr: any = null;
+
+    // ─── 1. OpenAI-compatible ───
+    for (const p of openAiProviders) {
+        try {
+            const completion = await p.client.chat.completions.create({
+                model: p.model,
+                messages: opts.messages,
+                tools: opts.tools.map((t) => ({
+                    type: 'function' as const,
+                    function: { name: t.name, description: t.description, parameters: t.parameters },
+                })),
+                tool_choice: 'auto',
+                temperature: p.temperature,
+                max_tokens: p.maxTokens,
+            });
+
+            const message = completion.choices?.[0]?.message as any;
+            const rawCalls = Array.isArray(message?.tool_calls) ? message.tool_calls : [];
+
+            return {
+                content: message?.content ?? null,
+                toolCalls: rawCalls.map((call: any, index: number) => ({
+                    id: call.id || `call_${index}`,
+                    name: call.function?.name || '',
+                    arguments: call.function?.arguments || '{}',
+                })).filter((call: ToolCall) => Boolean(call.name)),
+            };
+        } catch (err: any) {
+            lastErr = err;
+            const msg = (err?.message || String(err)).slice(0, 100);
+            console.warn(`⚠️ [LLM] chatWithTools (OpenAI-compatible) gagal (${msg}) → mencoba provider berikutnya`);
+        }
+    }
+
+    // ─── 2. Gemini function calling ───
+    const genAI = getGenAI();
+    if (genAI) {
+        for (const modelName of GEMINI_CHAT_MODELS) {
+            try {
+                const model = genAI.getGenerativeModel({
+                    model: modelName,
+                    systemInstruction: opts.systemInstruction || opts.messages.find((m: any) => m.role === 'system')?.content,
+                    tools: [{ functionDeclarations: opts.tools.map((t) => ({
+                        name: t.name,
+                        description: t.description,
+                        parameters: toGeminiSchema(t.parameters),
+                    })) as any }],
+                });
+
+                const result = await Promise.race([
+                    model.generateContent({ contents: opts.geminiContents || [] }),
+                    new Promise((_, reject) =>
+                        setTimeout(() => reject(new Error(`timeout after ${GEMINI_TIMEOUT_MS}ms`)), GEMINI_TIMEOUT_MS),
+                    ),
+                ]) as any;
+
+                const response = result?.response;
+                const calls: any[] = typeof response?.functionCalls === 'function' ? (response.functionCalls() || []) : [];
+
+                if (calls.length > 0) {
+                    return {
+                        content: geminiText(result) || null,
+                        toolCalls: calls.map((call, index) => ({
+                            id: `gemini_${index}_${call.name}`,
+                            name: call.name,
+                            arguments: JSON.stringify(call.args ?? {}),
+                        })),
+                        // Simpan parts mentah: berisi thoughtSignature yang wajib
+                        // dikirim balik pada giliran tool berikutnya.
+                        geminiParts: response?.candidates?.[0]?.content?.parts || [],
+                    };
+                }
+
+                const text = geminiText(result);
+                if (text) return { content: text, toolCalls: [] };
+                throw new Error('Empty response from Gemini');
+            } catch (err: any) {
+                lastErr = err;
+                const msg = (err?.message || String(err)).slice(0, 100);
+                console.warn(`⚠️ [LLM] chatWithTools (Gemini "${modelName}") gagal (${msg}) → rolling`);
+            }
+        }
+    }
+
+    // ─── 3. Jaring terakhir: jawaban teks biasa ───
+    try {
+        const content = await generateChatCompletion({
+            messages: opts.messages,
+            temperature: opts.temperature,
+            maxTokens: opts.maxTokens,
+        });
+        return { content, toolCalls: [] };
+    } catch {
+        throw lastErr || new Error('Semua provider gagal untuk tool calling.');
+    }
+};
+
+/**
+ * Gemini menolak skema JSON Schema tertentu (mis. `additionalProperties`,
+ * `$schema`). Bersihkan seperlunya agar deklarasi tool diterima API.
+ */
+const toGeminiSchema = (schema: any): any => {
+    if (!schema || typeof schema !== 'object') return schema;
+    if (Array.isArray(schema)) return schema.map(toGeminiSchema);
+    const out: Record<string, any> = {};
+    for (const [key, value] of Object.entries(schema)) {
+        if (key === 'additionalProperties' || key === '$schema') continue;
+        if (key === 'type' && typeof value === 'string') {
+            out[key] = value.toUpperCase();
+            continue;
+        }
+        out[key] = toGeminiSchema(value);
+    }
+    return out;
+};

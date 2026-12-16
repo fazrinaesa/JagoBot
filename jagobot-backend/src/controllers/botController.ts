@@ -35,10 +35,10 @@ export const getBotProfile = async (req: Request, res: Response) => {
 /** Tingkat kreativitas yang diterima. Di luar ini → fallback "sedang". */
 const CREATIVITY_LEVELS = ['rendah', 'sedang', 'tinggi'] as const;
 
-// ✅ PATCH update profil bot (personality, instructions & creativity)
+// ✅ PATCH update profil bot (personality, instructions, creativity & mode agen)
 export const updateBotSettings = async (req: Request, res: Response) => {
     try {
-        const { botId, personality, instructions, creativity } = req.body;
+        const { botId, personality, instructions, creativity, agenticEnabled } = req.body;
         const userId = (req as any).user.userId || (req as any).user.id;
 
         if (!botId) {
@@ -69,11 +69,12 @@ export const updateBotSettings = async (req: Request, res: Response) => {
                 personality: personality,       // Menyimpan 'formal', 'casual', 'helpful', dsb.
                 instructions: instructions,     // Menyimpan teks instruksi khusus
                 ...(nextCreativity ? { creativity: nextCreativity } : {}),
+                ...(typeof agenticEnabled === 'boolean' ? { agenticEnabled } : {}),
             },
         });
 
         console.log(
-            `✅ [BotController] Bot ID ${botId} diperbarui: personality=${personality} creativity=${updatedBot.creativity}`,
+            `✅ [BotController] Bot ID ${botId} diperbarui: personality=${personality} creativity=${updatedBot.creativity} agentic=${updatedBot.agenticEnabled}`,
         );
 
         res.status(200).json({

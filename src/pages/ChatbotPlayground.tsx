@@ -3,11 +3,19 @@ import React, { useState, useRef, useEffect } from "react";
 import { cn } from "../lib/utils";
 import { Badge } from "../components/ui";
 
+interface AgentStep {
+  tool: string;
+  ok: boolean;
+  summary: string;
+}
+
 interface Message {
   id: number;
   text: string;
   sender: "bot" | "user";
   timestamp: string;
+  /** Jejak langkah agen (hanya terisi bila bot memakai tool). */
+  agentSteps?: AgentStep[];
 }
 
 const QUICK_START = [
@@ -93,6 +101,9 @@ export const ChatbotPlayground = () => {
           text: botResponse,
           sender: "bot",
           timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+          agentSteps: Array.isArray(result.data.agentSteps) && result.data.agentSteps.length > 0
+            ? result.data.agentSteps
+            : undefined,
         };
         setMessages((prev) => [...prev, botMsg]);
       } else {
@@ -232,6 +243,27 @@ export const ChatbotPlayground = () => {
               <p className={cn("px-1 text-[10px] font-medium text-neutral-400", msg.sender === "user" && "text-right")}>
                 {msg.timestamp}
               </p>
+
+              {/* Jejak langkah agen: bukti nyata bahwa bot memanggil tool */}
+              {msg.agentSteps && msg.agentSteps.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 px-1 pt-0.5">
+                  {msg.agentSteps.map((step, index) => (
+                    <span
+                      key={`${step.tool}-${index}`}
+                      title={step.summary}
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide",
+                        step.ok
+                          ? "border-accent-violet/30 bg-accent-violet/10 text-accent-violet-dark dark:text-accent-violet-light"
+                          : "border-accent-pink/30 bg-accent-pink/10 text-accent-pink-dark dark:text-accent-pink-light"
+                      )}
+                    >
+                      <span className="h-1.5 w-1.5 rounded-full bg-current" />
+                      {step.tool}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         ))}
