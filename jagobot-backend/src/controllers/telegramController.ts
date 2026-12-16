@@ -18,14 +18,20 @@ import { runChatTurn } from '../lib/chatEngine';
 const api = (token: string, method: string) => `https://api.telegram.org/bot${token}/${method}`;
 const webhookBase = () => process.env.TELEGRAM_WEBHOOK_BASE_URL?.replace(/\/$/, '');
 const webhookUrl = (id: number) => `${webhookBase()}/api/telegram/webhook/${id}`;
+/**
+ * Webhook hanya bisa dipakai bila backend punya URL publik HTTPS.
+ * Tanpa itu Telegram tidak bisa mengirim update, jadi bot memakai long polling
+ * (`getUpdates`) — cara resmi Telegram untuk server tanpa domain publik.
+ */
+const webhookReady = () => Boolean(webhookBase() && /^https:\/\//i.test(webhookBase()!));
 const makeSecret = () => crypto.randomBytes(32).toString('hex');
 
-async function telegramCall(token: string, method: string, body?: unknown) {
+async function telegramCall(token: string, method: string, body?: unknown, timeoutMs = 10000) {
   const response = await fetch(api(token, method), {
     method: body ? 'POST' : 'GET',
     headers: body ? { 'content-type': 'application/json' } : undefined,
     body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(10000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const data = await response.json() as { ok?: boolean; result?: any; description?: string };
   if (!response.ok || !data.ok) throw new Error(data.description || `Telegram API ${method} failed`);
@@ -45,7 +51,8 @@ export const getTelegramConnection = async (req: Request, res: Response) => {
   const bot = await prisma.bot.findFirst({ where: { id: botId, userId }, select: { id: true } });
   if (!bot) return res.status(404).json({ message: 'Bot tidak ditemukan atau bukan milik akun Anda.' });
   const connection = await prisma.telegramConnection.findUnique({ where: { botId } });
-  return res.json({ data: connection ? { connected: connection.status === 'connected', username: connection.telegramUsername, status: connection.status } : { connected: false, username: null, status: 'disconnected' } });
+  const mode = webhookReady() ? 'webhook' : 'polling';
+  return res.json({ data: connection ? { connected: connection.status === 'connected', username: connection.telegramUsername, status: connection.status, mode } : { connected: false, username: null, status: 'disconnected', mode } });
 };
 
 export const connectTelegram = async (req: Request, res: Response) => {
@@ -57,8 +64,6 @@ export const connectTelegram = async (req: Request, res: Response) => {
     const bot = await prisma.bot.findFirst({ where: { id: botId, userId }, select: { id: true, userId: true } });
     if (!bot) return res.status(404).json({ message: 'Bot tidak ditemukan atau bukan milik akun Anda.' });
     if (!(await requireTelegramPlan(userId))) return res.status(402).json({ status: 'subscription_required', message: 'Paket Telegram aktif diperlukan untuk menghubungkan bot.' });
-    const base = webhookBase();
-    if (!base || !/^https:\/\//i.test(base)) return res.status(503).json({ message: 'Webhook belum siap. Atur TELEGRAM_WEBHOOK_BASE_URL ke backend publik HTTPS.' });
     if (!telegramEncryptionSecret()) return res.status(503).json({ message: 'Atur AI_CONFIG_SECRET atau JWT_SECRET kuat sebelum menyimpan token Telegram.' });
     const me = await telegramCall(token, 'getMe');
     if (!me?.id || !me?.is_bot) return res.status(400).json({ message: 'Token tidak valid untuk bot Telegram.' });
@@ -70,7 +75,14 @@ export const connectTelegram = async (req: Request, res: Response) => {
       update: { botTokenEnc: encryptTelegramSecret(token), webhookSecretEnc: encryptTelegramSecret(webhookSecret), telegramBotId: String(me.id), telegramUsername: me.username || null, status: 'pending', lastUpdateId: 0 },
     });
     try {
-      await telegramCall(token, 'setWebhook', { url: webhookUrl(saved.id), secret_token: webhookSecret, allowed_updates: ['message'], drop_pending_updates: false });
+      if (webhookReady()) {
+        await telegramCall(token, 'setWebhook', { url: webhookUrl(saved.id), secret_token: webhookSecret, allowed_updates: ['message'], drop_pending_updates: false });
+      } else {
+        // Tanpa URL publik HTTPS, Telegram tidak bisa mengirim webhook.
+        // Hapus webhook lama (bila ada) supaya mode long polling bisa jalan:
+        // getUpdates menolak berjalan selama webhook masih terpasang.
+        try { await telegramCall(token, 'deleteWebhook', { drop_pending_updates: false }); } catch { /* belum ada webhook */ }
+      }
       await telegramCall(token, 'setMyCommands', { commands: [{ command: 'start', description: 'Mulai chat dengan bot' }, { command: 'help', description: 'Bantuan' }, { command: 'cs', description: 'Minta bantuan customer service' }] });
       await prisma.telegramConnection.update({ where: { id: saved.id }, data: { status: 'connected' } });
       if (existing?.botTokenEnc) {
@@ -79,11 +91,16 @@ export const connectTelegram = async (req: Request, res: Response) => {
           try { await telegramCall(oldToken, 'deleteWebhook', { drop_pending_updates: false }); } catch { /* old token may be revoked */ }
         }
       }
-      return res.json({ message: 'Bot Telegram terhubung.', data: { connected: true, username: me.username || null } });
+      return res.json({
+        message: webhookReady() ? 'Bot Telegram terhubung.' : 'Bot Telegram terhubung (mode polling — tanpa URL webhook publik).',
+        data: { connected: true, username: me.username || null, mode: webhookReady() ? 'webhook' : 'polling' },
+      });
     } catch (error) {
       if (existing) {
         await prisma.telegramConnection.update({ where: { id: saved.id }, data: { botTokenEnc: existing.botTokenEnc, webhookSecretEnc: existing.webhookSecretEnc, telegramBotId: existing.telegramBotId, telegramUsername: existing.telegramUsername, lastUpdateId: existing.lastUpdateId, status: existing.status } });
-        try { await telegramCall(decryptTelegramSecret(existing.botTokenEnc), 'setWebhook', { url: webhookUrl(saved.id), secret_token: decryptTelegramSecret(existing.webhookSecretEnc), allowed_updates: ['message'], drop_pending_updates: false }); } catch { /* restored data remains; manual webhook repair may be needed */ }
+        if (webhookReady()) {
+          try { await telegramCall(decryptTelegramSecret(existing.botTokenEnc), 'setWebhook', { url: webhookUrl(saved.id), secret_token: decryptTelegramSecret(existing.webhookSecretEnc), allowed_updates: ['message'], drop_pending_updates: false }); } catch { /* restored data remains; manual webhook repair may be needed */ }
+        }
       } else {
         await prisma.telegramConnection.delete({ where: { id: saved.id } });
       }
@@ -91,7 +108,14 @@ export const connectTelegram = async (req: Request, res: Response) => {
     }
   } catch (error: any) {
     console.error('[Telegram] Connect failed:', error.message);
-    return res.status(400).json({ message: 'Gagal menghubungkan bot Telegram. Periksa token dan konfigurasi webhook.' });
+    // Teruskan alasan asli dari Telegram (mis. "Unauthorized") supaya pengguna
+    // tahu tokennya salah, bukan disuruh memeriksa webhook yang tidak relevan.
+    const detail = typeof error?.message === 'string' ? error.message.slice(0, 160) : '';
+    return res.status(400).json({
+      message: detail
+        ? `Gagal menghubungkan bot Telegram: ${detail}`
+        : 'Gagal menghubungkan bot Telegram. Periksa token dari @BotFather lalu coba lagi.',
+    });
   }
 };
 
@@ -122,29 +146,94 @@ export const handleTelegramWebhook = async (req: Request, res: Response) => {
     const supplied = req.header('x-telegram-bot-api-secret-token') || '';
     const secret = decryptTelegramSecret(connection.webhookSecretEnc);
     if (!secret || supplied.length !== secret.length || !crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(secret))) return result('invalid_secret');
-    const updateId = req.body?.update_id;
-    if (!Number.isSafeInteger(updateId) || updateId < 0) return result('invalid_update');
-    try {
-      await prisma.telegramUpdate.create({ data: { connectionId: connection.id, updateId: BigInt(updateId) } });
-    } catch (error: any) {
-      if (error?.code === 'P2002') return result('duplicate');
-      if (error?.code !== 'P2021') throw error;
-      // Match the migration guide: only a missing dedupe table is fail-open.
-      console.error('[Telegram] TelegramUpdate table is missing; processing without dedupe. Apply the migration.');
-    }
-    const message = req.body?.message;
-    if (!message?.text || message.chat?.type !== 'private' || message.from?.is_bot) return result('accepted');
-    result('accepted');
-    setImmediate(() => {
-      void processTelegramMessage(connection, message).catch((error: any) => {
-        console.error('[Telegram] Background processing failed:', error?.message || 'unknown error');
-      });
-    });
+    result(await acceptTelegramUpdate(connection, req.body));
   } catch (error: any) {
     console.error('[Telegram] Webhook acceptance failed:', error?.message || 'unknown error');
     if (!res.headersSent) return result('accepted');
   }
 };
+
+/**
+ * Simpan update (dedupe) lalu proses di latar belakang.
+ * Dipakai bersama oleh jalur webhook dan long polling agar perilakunya sama.
+ */
+async function acceptTelegramUpdate(connection: any, update: any) {
+  const updateId = update?.update_id;
+  if (!Number.isSafeInteger(updateId) || updateId < 0) return 'invalid_update';
+  try {
+    await prisma.telegramUpdate.create({ data: { connectionId: connection.id, updateId: BigInt(updateId) } });
+  } catch (error: any) {
+    if (error?.code === 'P2002') return 'duplicate';
+    if (error?.code !== 'P2021') throw error;
+    // Match the migration guide: only a missing dedupe table is fail-open.
+    console.error('[Telegram] TelegramUpdate table is missing; processing without dedupe. Apply the migration.');
+  }
+  const message = update?.message;
+  if (!message?.text || message.chat?.type !== 'private' || message.from?.is_bot) return 'accepted';
+  setImmediate(() => {
+    void processTelegramMessage(connection, message).catch((error: any) => {
+      console.error('[Telegram] Background processing failed:', error?.message || 'unknown error');
+    });
+  });
+  return 'accepted';
+}
+
+let telegramPolling = false;
+
+/**
+ * Long polling `getUpdates` untuk backend tanpa URL publik HTTPS.
+ *
+ * Tanpa TELEGRAM_WEBHOOK_BASE_URL, Telegram tidak bisa mengirim webhook ke
+ * server lokal — bot jadi tidak pernah membalas. Long polling adalah cara resmi
+ * Telegram untuk kasus ini: server menarik update sendiri, tetap lewat jalur
+ * pemrosesan yang sama dengan webhook (dedupe + runChatTurn).
+ */
+export function startTelegramPolling() {
+  if (telegramPolling || webhookReady()) return;
+  telegramPolling = true;
+  console.log('[Telegram] Mode polling aktif (TELEGRAM_WEBHOOK_BASE_URL belum diset)');
+
+  const loop = async () => {
+    while (telegramPolling) {
+      try {
+        const connections = await prisma.telegramConnection.findMany({
+          where: { status: 'connected' },
+          include: { bot: true },
+        });
+        if (connections.length === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 5000));
+          continue;
+        }
+        await Promise.all(
+          connections.map(async (connection) => {
+            const token = decryptTelegramSecret(connection.botTokenEnc);
+            if (!token) return;
+            const updates = (await telegramCall(
+              token,
+              'getUpdates',
+              { offset: connection.lastUpdateId + 1, timeout: 20, allowed_updates: ['message'] },
+              30000,
+            )) as any[];
+            if (!Array.isArray(updates) || updates.length === 0) return;
+            let highest = connection.lastUpdateId;
+            for (const update of updates) {
+              const id = Number(update?.update_id);
+              if (Number.isSafeInteger(id) && id > highest) highest = id;
+              await acceptTelegramUpdate(connection, update);
+            }
+            if (highest !== connection.lastUpdateId) {
+              await prisma.telegramConnection.update({ where: { id: connection.id }, data: { lastUpdateId: highest } });
+            }
+          }),
+        );
+      } catch (error: any) {
+        console.error('[Telegram] Polling error:', error?.message || 'unknown error');
+        await new Promise((resolve) => setTimeout(resolve, 5000));
+      }
+    }
+  };
+  void loop();
+}
 
 async function sendTelegramTextChunked(token: string, chatId: string | number, text: string, replyTo?: number) {
   let remaining = text;
@@ -195,5 +284,8 @@ async function processTelegramMessage(connection: any, message: any) {
 }
 
 export const telegramWebhookReady = (_req: Request, res: Response) => {
-  return res.sendStatus(webhookBase() && /^https:\/\//i.test(webhookBase()!) ? 200 : 503);
+  // Selalu 200: Telegram tetap bisa dipakai lewat long polling saat webhook
+  // belum siap. Body memberi tahu mode yang aktif agar dashboard bisa
+  // menampilkan status yang benar.
+  return res.json({ ready: webhookReady(), mode: webhookReady() ? 'webhook' : 'polling' });
 };

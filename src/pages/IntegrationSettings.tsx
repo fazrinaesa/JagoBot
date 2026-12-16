@@ -1,5 +1,6 @@
-import { Globe, Code, Copy, Check, ExternalLink, X, Database, Plug } from "lucide-react";
+import { ExternalLink, Globe, Code, Copy, Check, X, Database, Plug } from "lucide-react";
 import { useState, useEffect } from "react";
+import { Link } from "react-router-dom";
 import { cn } from "../lib/utils";
 import { apiBaseUrl } from "../lib/apiBase";
 import { Badge, Button, Card, PageHeader } from "../components/ui";
@@ -192,7 +193,7 @@ export const IntegrationSettings = () => {
           </> : <>
             <label className="mb-2 text-xs font-semibold text-neutral-600 dark:text-neutral-300" htmlFor="telegram-token">Token dari @BotFather</label>
             <input id="telegram-token" type="password" autoComplete="off" value={telegramToken} onChange={(event) => setTelegramToken(event.target.value)} placeholder="123456:ABC-..." disabled={!activeBotId || telegramBusy} className="mb-3 w-full rounded-xl border border-border-subtle bg-neutral-50 px-3 py-2.5 text-sm text-neutral-900 outline-none focus:border-accent-teal dark:border-neutral-700 dark:bg-neutral-800 dark:text-white" />
-            <p className="mb-3 text-[11px] text-neutral-500">Token dikirim langsung ke backend dan tidak ditampilkan kembali. Memerlukan langganan Telegram aktif serta URL webhook HTTPS.</p>
+            <p className="mb-3 text-[11px] text-neutral-500">Token dikirim langsung ke backend dan tidak ditampilkan kembali. Memerlukan langganan Telegram aktif. Tanpa URL webhook HTTPS, bot otomatis memakai mode polling.</p>
             <Button variant="success" disabled={!activeBotId || !telegramToken.trim() || telegramBusy} onClick={handleTelegramConnect} className="w-full"><Plug className="h-4 w-4" />{telegramBusy ? "Menghubungkan..." : "Hubungkan Telegram"}</Button>
           </>}
           {telegramMessage && <p role="status" className="mt-3 text-xs text-neutral-600 dark:text-neutral-300">{telegramMessage}</p>}
@@ -225,12 +226,12 @@ export const IntegrationSettings = () => {
 
       {/* Link dokumentasi */}
       <div className="py-3 text-center">
-        <a
-          href="#"
+        <Link
+          to="/dashboard/integration/docs"
           className="inline-flex items-center gap-2 text-xs font-semibold text-accent-blue transition-all hover:gap-3 hover:underline dark:text-accent-blue-light"
         >
           Butuh bantuan integrasi? Lihat Dokumentasi Lengkap <ExternalLink className="h-3.5 w-3.5" />
-        </a>
+        </Link>
       </div>
 
       {/* ── Modal integrasi widget ── */}

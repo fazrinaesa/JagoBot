@@ -18,6 +18,7 @@ import telegramRoutes from './src/routes/telegramRoutes';
 import adminRoutes from './src/routes/adminRoutes';
 import supportRoutes from './src/routes/supportRoutes';
 import { startSheetPolling } from './src/lib/googleSheets';
+import { startTelegramPolling } from './src/controllers/telegramController';
 
 console.log("DEBUG API KEY:", process.env.GEMINI_API_KEY ? "ADA ✅" : "KOSONG ❌");
 console.log("DEBUG SUPABASE URL:", process.env.SUPABASE_URL ? "ADA ✅" : "KOSONG ❌");
@@ -81,6 +82,8 @@ app.use('/api/health', (_req, res) => {
 const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {
     console.log(`🚀 Server JagoBot jalan di http://localhost:${PORT}`);
+    // Start Telegram long polling when no public HTTPS webhook base is set.
+    startTelegramPolling();
     // Start Google Sheets polling if GOOGLE_CLIENT_ID is configured
     if (process.env.GOOGLE_CLIENT_ID) {
         startSheetPolling();

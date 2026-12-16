@@ -82,6 +82,8 @@ const pageBgRoutes: Record<string, string> = {
   "/dashboard/analytics": "page-bg-analytics",
   "/dashboard/profile": "page-bg-settings",
   "/dashboard/notifications": "page-bg-minimal",
+  "/dashboard/docs": "page-bg-minimal",
+  "/dashboard/integration/docs": "page-bg-minimal",
   "/dashboard/payment": "page-bg-payment",
   "/dashboard/admin/payment": "page-bg-minimal",
   "/dashboard/playground": "page-bg-playground",
