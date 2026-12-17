@@ -101,8 +101,20 @@ async function main() {
     const ticketInvalid = await executeTool('buat_tiket_bantuan', { judul: 'a', pesan: 'pendek' }, ctx);
     check('tiket tidak valid ditolak', ticketInvalid.ok === false);
 
+    // Eskalasi harus NYATA: membuat SupportTicket, bukan sekadar membalas "sudah".
+    const ticketsBefore = await prisma.supportTicket.count();
     const escalate = await executeTool('eskalasi_ke_admin', { alasan: 'uji eskalasi' }, ctx);
     check('eskalasi_ke_admin ok', escalate.ok === true);
+    check('eskalasi mengembalikan ticketId', Number((escalate.data as any)?.ticketId) > 0, JSON.stringify(escalate.data));
+    const ticketsAfter = await prisma.supportTicket.count();
+    check('eskalasi membuat SupportTicket baru', ticketsAfter === ticketsBefore + 1, `${ticketsBefore} → ${ticketsAfter}`);
+    const escalatedTicket = await prisma.supportTicket.findUnique({
+        where: { id: Number((escalate.data as any)?.ticketId) },
+        select: { subject: true, message: true, status: true },
+    });
+    check('tiket eskalasi berisi alasan', /uji eskalasi/.test(escalatedTicket?.message || ''));
+    check('tiket eskalasi berstatus open', escalatedTicket?.status === 'open');
+    if (escalatedTicket) await prisma.supportTicket.delete({ where: { id: Number((escalate.data as any)?.ticketId) } });
 
     console.log('\n── 9. Tool tidak dikenal & argumen tidak valid ──');
     check('tool asing ditolak', (await executeTool('hapus_database', {}, ctx)).ok === false);

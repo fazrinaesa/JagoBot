@@ -374,10 +374,27 @@ export const executeTool = async (name: string, args: any, ctx: ToolContext): Pr
 
             case 'eskalasi_ke_admin': {
                 const alasan = String(args?.alasan || '').trim().slice(0, 300) || 'Pelanggan meminta bantuan admin';
+
+                // Eskalasi harus NYATA: catat tiket agar pemilik toko melihatnya,
+                // bukan sekadar membalas "sudah dieskalasi" tanpa jejak.
+                const bot = await prisma.bot.findUnique({ where: { id: ctx.botId }, select: { userId: true, nama_bot: true } });
+                if (!bot) return { ok: false, data: { error: 'bot tidak ditemukan' }, summary: 'bot tidak ditemukan' };
+
+                const ticket = await prisma.supportTicket.create({
+                    data: {
+                        userId: bot.userId,
+                        subject: `Eskalasi dari ${bot.nama_bot || 'bot'}: pelanggan minta admin`.slice(0, 160),
+                        message: `Pelanggan ${ctx.customerName || '(tanpa nama)'} (${ctx.channel}) meminta bicara dengan admin.\n\nAlasan: ${alasan}`,
+                        category: 'umum',
+                        status: 'open',
+                    },
+                    select: { id: true },
+                });
+
                 return {
                     ok: true,
-                    data: { escalated: true, alasan },
-                    summary: `eskalasi: ${alasan}`,
+                    data: { escalated: true, ticketId: ticket.id, alasan },
+                    summary: `eskalasi → tiket #${ticket.id}`,
                 };
             }
 

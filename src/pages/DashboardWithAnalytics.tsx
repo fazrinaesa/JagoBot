@@ -11,6 +11,7 @@ import {
   ChevronRight,
   MessageCircle,
   Globe,
+  ShoppingBag,
 } from "lucide-react";
 import {
   XAxis,
@@ -25,7 +26,7 @@ import {
   Cell,
 } from "recharts";
 import { cn } from "../lib/utils";
-import { getDashboardStats, getAnalyticsStats, getActiveBot } from "../lib/api";
+import { getDashboardStats, getAnalyticsStats, getActiveBot, getAgentOrders } from "../lib/api";
 import { Badge, Button, Card, Select, SegmentedControl, StatCard } from "../components/ui";
 
 /* ─────────────────────────────────────────────────────────────
@@ -92,6 +93,7 @@ export const DashboardWithAnalytics = () => {
   const [loading, setLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isChartLoading, setIsChartLoading] = useState(false);
+  const [pendingOrders, setPendingOrders] = useState(0);
 
   const resolveBotId = async (): Promise<number | null> => {
     const storedBotId = localStorage.getItem("activeBotId");
@@ -118,12 +120,14 @@ export const DashboardWithAnalytics = () => {
       const botId = await resolveBotId();
       if (!botId) return;
 
-      const [dashboardRes, analyticsRes] = await Promise.all([
+      const [dashboardRes, analyticsRes, ordersRes] = await Promise.all([
         getDashboardStats(botId, nextPeriod),
         getAnalyticsStats(botId, nextPeriod),
+        getAgentOrders(botId, "pending").catch(() => null),
       ]);
       setDashboardData(dashboardRes.data);
       setAnalyticsData(analyticsRes.data.data);
+      setPendingOrders(Number((ordersRes as any)?.data?.pending || 0));
     } catch (err) {
       console.error("Gagal memuat data dashboard:", err);
     } finally {
@@ -274,6 +278,29 @@ export const DashboardWithAnalytics = () => {
           accentColor="teal"
         />
       </section>
+
+      {/* Kartu Pesanan Masuk (Agentic AI) */}
+      <button
+        type="button"
+        onClick={() => navigate("/dashboard/orders")}
+        className="flex w-full items-center justify-between gap-4 rounded-2xl border border-border-subtle bg-white px-5 py-4 text-left shadow-card transition-all hover:border-accent-orange/40 hover:shadow-soft focus-ring dark:border-neutral-800 dark:bg-neutral-900/60"
+      >
+        <div className="flex items-center gap-3.5">
+          <div className={cn(
+            "flex h-11 w-11 shrink-0 items-center justify-center rounded-xl",
+            pendingOrders > 0 ? "bg-accent-orange/10 text-accent-orange" : "bg-neutral-100 text-neutral-400 dark:bg-neutral-800"
+          )}>
+            <ShoppingBag className="h-5 w-5" />
+          </div>
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">Pesanan Masuk</p>
+            <p className="font-display text-lg font-bold tabular-nums text-neutral-900 dark:text-white">
+              {pendingOrders > 0 ? `${pendingOrders} menunggu konfirmasi` : "Tidak ada pesanan baru"}
+            </p>
+          </div>
+        </div>
+        <ChevronRight className="h-4 w-4 shrink-0 text-neutral-400" />
+      </button>
 
       {/* ── 3. Visualisasi Tren Utama (full-width) ───────────── */}
       <Card className="p-6">

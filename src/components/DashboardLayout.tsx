@@ -24,7 +24,7 @@ import {
   MessageSquareWarning,
   ShoppingBag,
 } from "lucide-react";
-import { getUserBots, createProject, getChatLogs, adminGetPlatformNotifications, createSupportTicket } from "../lib/api";
+import { getUserBots, createProject, getChatLogs, adminGetPlatformNotifications, createSupportTicket, getAgentOrders } from "../lib/api";
 import { readNotificationSettings, notificationSettingsEvent } from "../lib/notificationSettings";
 import React, { useState, useEffect } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
@@ -47,9 +47,10 @@ interface SidebarItemProps {
   label: string;
   href: string;
   active?: boolean;
+  badge?: number;
 }
 
-const SidebarItem: React.FC<SidebarItemProps> = ({ icon: Icon, label, href, active }) => (
+const SidebarItem: React.FC<SidebarItemProps> = ({ icon: Icon, label, href, active, badge }) => (
   <Link
     to={href}
     className={cn(
@@ -71,6 +72,11 @@ const SidebarItem: React.FC<SidebarItemProps> = ({ icon: Icon, label, href, acti
     <span className={cn("text-xs font-semibold tracking-tight", active ? "text-accent-blue dark:text-accent-blue-light" : "text-neutral-500 group-hover:text-neutral-800 dark:text-neutral-400 dark:group-hover:text-neutral-100")}>
       {label}
     </span>
+    {badge && badge > 0 ? (
+      <span className="ml-auto rounded-full bg-accent-orange px-1.5 py-0.5 text-[9px] font-bold leading-none text-white">
+        {badge > 99 ? "99+" : badge}
+      </span>
+    ) : null}
   </Link>
 );
 
@@ -97,6 +103,7 @@ export const DashboardLayout = ({ children }: { children: React.ReactNode }) => 
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [chatNotifications, setChatNotifications] = useState<any[]>([]);
   const [hasUnreadChats, setHasUnreadChats] = useState(false);
+  const [pendingOrders, setPendingOrders] = useState(0);
   const [notificationSettings, setNotificationSettings] = useState(readNotificationSettings);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
   const [isTicketOpen, setIsTicketOpen] = useState(false);
@@ -172,6 +179,26 @@ export const DashboardLayout = ({ children }: { children: React.ReactNode }) => 
     window.addEventListener(notificationSettingsEvent, syncSettings);
     return () => window.removeEventListener(notificationSettingsEvent, syncSettings);
   }, []);
+
+  // Jumlah pesanan menunggu konfirmasi — badge di menu "Pesanan" + notifikasi.
+  useEffect(() => {
+    if (localStorage.getItem("role") === "SUPER_ADMIN") { setPendingOrders(0); return; }
+    const botIds = userBots.map((bot) => Number(bot.id)).filter(Boolean);
+    if (!botIds.length) { setPendingOrders(0); return; }
+    let active = true;
+    const refresh = async () => {
+      try {
+        const rows = await Promise.all(botIds.map((botId) => getAgentOrders(botId, "pending")));
+        if (!active) return;
+        setPendingOrders(rows.reduce((sum, result) => sum + Number(result.data?.pending || 0), 0));
+      } catch {
+        /* badge bersifat tambahan — kegagalan tidak boleh mengganggu dashboard */
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 10000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [userBots]);
 
   useEffect(() => {
     let active = true;
@@ -349,6 +376,7 @@ export const DashboardLayout = ({ children }: { children: React.ReactNode }) => 
               label={item.label}
               href={item.href}
               active={location.pathname === item.href}
+              badge={item.href === "/dashboard/orders" ? pendingOrders : undefined}
             />
           ))}
         </nav>
@@ -484,7 +512,7 @@ export const DashboardLayout = ({ children }: { children: React.ReactNode }) => 
                 className="relative rounded-xl border border-transparent p-2 text-neutral-500 transition-all hover:bg-neutral-50 hover:text-neutral-800 hover:shadow-soft focus-ring dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
               >
                 <Bell size={18} />
-                {hasUnreadChats && <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full border-2 border-white bg-accent-pink dark:border-surface-dark" />}
+                {(hasUnreadChats || pendingOrders > 0) && <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full border-2 border-white bg-accent-pink dark:border-surface-dark" />}
               </button>
 
               {isNotificationsOpen && (
@@ -498,7 +526,17 @@ export const DashboardLayout = ({ children }: { children: React.ReactNode }) => 
                       </Link>
                     </div>
                     <div className="max-h-64 overflow-y-auto custom-scrollbar">
-                      {chatNotifications.length === 0 ? (
+                      {pendingOrders > 0 && (
+                        <Link to="/dashboard/orders" onClick={() => setIsNotificationsOpen(false)} className="block border-b border-border-subtle/60 bg-accent-orange/5 p-4 transition-colors hover:bg-accent-orange/10 dark:border-neutral-800/60">
+                          <p className="mb-0.5 text-xs font-semibold text-accent-orange-dark dark:text-accent-orange-light">
+                            {pendingOrders} pesanan menunggu konfirmasi
+                          </p>
+                          <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                            Pesanan dari agen belum diproses. Klik untuk memeriksa.
+                          </p>
+                        </Link>
+                      )}
+                      {chatNotifications.length === 0 && pendingOrders === 0 ? (
                         <p className="p-4 text-xs text-neutral-500">Belum ada chat terbaru.</p>
                       ) : chatNotifications.map((chat) => (
                         <Link key={chat.id} to="/dashboard/chat-logs" onClick={() => setIsNotificationsOpen(false)} className="block border-b border-border-subtle/60 p-4 transition-colors last:border-b-0 hover:bg-neutral-50 dark:border-neutral-800/60 dark:hover:bg-neutral-800/40">

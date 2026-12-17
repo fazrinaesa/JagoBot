@@ -476,8 +476,18 @@ Semua lima keputusan di §10 disetujui pemilik proyek dan **sudah dikerjakan**.
 
 ### 11.4 Yang belum dikerjakan (opsional, di luar MVP)
 
-- Notifikasi ke pemilik saat ada pesanan baru (belum — pesanan hanya muncul di halaman Pesanan)
-- Kartu "Pesanan Masuk" di Dashboard utama
-- `eskalasi_ke_admin` saat ini hanya mengembalikan penanda, belum mengirim notifikasi nyata
 - Halaman `/dashboard/agent-actions` untuk melihat jejak audit (endpoint `GET /api/agent/actions` sudah ada)
+
+### 11.5 Tindak lanjut (2026-12-17)
+
+Empat hal yang sebelumnya "setengah jadi" sudah diselesaikan:
+
+| # | Perbaikan | Bukti |
+|---|---|---|
+| 1 | **Mode agen dinyalakan** untuk bot 94 (Asisten Teh Rona) | `Bot.agenticEnabled = true` di DB |
+| 2 | **`eskalasi_ke_admin` kini NYATA** — membuat `SupportTicket` (`subject: "Eskalasi dari <bot>: pelanggan minta admin"`, `category: umum`, `status: open`) dan mengembalikan `ticketId` | `agentTools.ts`; asersi baru di `verify-agent.ts` (44/44) |
+| 3 | **Notifikasi pemilik saat pesanan baru** — polling 10 dtk di `DashboardLayout`: badge angka oranye di menu "Pesanan", titik merah di lonceng, entri "N pesanan menunggu konfirmasi" di dropdown notifikasi | Uji visual: badge `2`, dropdown menampilkan entri oranye |
+| 4 | **Kartu "Pesanan Masuk" di Dashboard** — banner lebar di bawah KPI, klik → `/dashboard/orders`, ikut refresh tiap 5 dtk | Uji visual: "PESANAN MASUK — 2 menunggu konfirmasi" |
+
+**Verifikasi:** `verify-agent.ts` 44/44, `verify-chat-quality` 36/36, `verify-chat-e2e` 24/24, `npm run lint` lulus, `npm run build` 34,52 s.
 
