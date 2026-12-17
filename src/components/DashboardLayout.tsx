@@ -23,8 +23,9 @@ import {
   Users,
   MessageSquareWarning,
   ShoppingBag,
+  ListChecks,
 } from "lucide-react";
-import { getUserBots, createProject, getChatLogs, adminGetPlatformNotifications, createSupportTicket, getAgentOrders } from "../lib/api";
+import { getUserBots, createProject, getChatLogs, adminGetPlatformNotifications, createSupportTicket, getSupportTickets, getAgentOrders } from "../lib/api";
 import { readNotificationSettings, notificationSettingsEvent } from "../lib/notificationSettings";
 import React, { useState, useEffect } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
@@ -112,6 +113,9 @@ export const DashboardLayout = ({ children }: { children: React.ReactNode }) => 
   const [ticketCategory, setTicketCategory] = useState("umum");
   const [isTicketSending, setIsTicketSending] = useState(false);
   const [ticketFeedback, setTicketFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [isTicketsOpen, setIsTicketsOpen] = useState(false);
+  const [myTickets, setMyTickets] = useState<any[]>([]);
+  const [isTicketsLoading, setIsTicketsLoading] = useState(false);
   const location = useLocation();
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
@@ -240,6 +244,20 @@ export const DashboardLayout = ({ children }: { children: React.ReactNode }) => 
     const timer = window.setInterval(() => void fetchChatNotifications(), 5000);
     return () => { active = false; window.clearInterval(timer); };
   }, [activeBotId, userBots, notificationSettings]);
+
+  const openMyTickets = async () => {
+    setIsHelpOpen(false);
+    setIsTicketsOpen(true);
+    setIsTicketsLoading(true);
+    try {
+      const { data } = await getSupportTickets();
+      setMyTickets(Array.isArray(data?.data) ? data.data : []);
+    } catch {
+      setMyTickets([]);
+    } finally {
+      setIsTicketsLoading(false);
+    }
+  };
 
   const openNotifications = () => {
     setIsNotificationsOpen((open) => !open);
@@ -499,6 +517,15 @@ export const DashboardLayout = ({ children }: { children: React.ReactNode }) => 
                     >
                       <RefreshCw size={14} className="text-accent-orange" />
                       Kirim Tiket Bantuan
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={openMyTickets}
+                      className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-xs font-medium text-neutral-600 transition-all hover:bg-neutral-50 hover:text-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800/60 dark:hover:text-white"
+                    >
+                      <ListChecks size={14} className="text-accent-violet" />
+                      Tiket Saya
                     </button>
                   </div>
                 </>
@@ -860,6 +887,51 @@ export const DashboardLayout = ({ children }: { children: React.ReactNode }) => 
               </Button>
             </div>
           </form>
+        )}
+      </Modal>
+
+      {/* Modal daftar tiket (termasuk eskalasi dari agen) */}
+      <Modal
+        open={isTicketsOpen}
+        onClose={() => setIsTicketsOpen(false)}
+        title="Tiket Saya"
+        description="Tiket yang Anda kirim dan eskalasi dari agen bot."
+        icon={ListChecks}
+      >
+        {isTicketsLoading ? (
+          <div className="flex justify-center py-8">
+            <RefreshCw className="h-5 w-5 animate-spin text-accent-blue" />
+          </div>
+        ) : myTickets.length === 0 ? (
+          <p className="py-6 text-center text-xs text-neutral-500">Belum ada tiket.</p>
+        ) : (
+          <div className="max-h-96 space-y-2.5 overflow-y-auto custom-scrollbar pr-1">
+            {myTickets.map((ticket) => (
+              <div key={ticket.id} className="rounded-2xl border border-border-subtle p-3.5 dark:border-neutral-800">
+                <div className="flex items-start justify-between gap-2">
+                  <p className="text-xs font-bold text-neutral-800 dark:text-neutral-100">
+                    #{ticket.id} · {ticket.subject}
+                  </p>
+                  <span
+                    className={cn(
+                      "shrink-0 rounded-full px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide",
+                      ticket.status === "open"
+                        ? "bg-accent-orange/10 text-accent-orange"
+                        : "bg-accent-green/10 text-accent-green"
+                    )}
+                  >
+                    {ticket.status === "open" ? "Terbuka" : "Selesai"}
+                  </span>
+                </div>
+                <p className="mt-1.5 line-clamp-3 text-[11px] leading-relaxed text-neutral-500 dark:text-neutral-400">
+                  {ticket.message}
+                </p>
+                <p className="mt-2 text-[10px] font-medium text-neutral-400">
+                  {ticket.category} · {new Date(ticket.createdAt).toLocaleString("id-ID")}
+                </p>
+              </div>
+            ))}
+          </div>
         )}
       </Modal>
     </div>
