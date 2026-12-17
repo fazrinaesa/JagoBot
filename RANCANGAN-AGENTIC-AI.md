@@ -491,3 +491,33 @@ Empat hal yang sebelumnya "setengah jadi" sudah diselesaikan:
 
 **Verifikasi:** `verify-agent.ts` 44/44, `verify-chat-quality` 36/36, `verify-chat-e2e` 24/24, `npm run lint` lulus, `npm run build` 34,52 s.
 
+### 11.6 Percakapan dua arah dengan admin (2026-12-17)
+
+Eskalasi sebelumnya satu arah: tiket tercatat, tapi admin tidak punya cara membalas
+dan tidak tahu harus menghubungi siapa. Sekarang dua kanal didukung.
+
+**Skema (aditif):** `SupportTicket.channel` + `.sessionKey` + `.botId`, tabel baru
+`TicketMessage` (`sender: admin|customer`, `body`). Migrasi
+`20261218000000_ticket_conversation`.
+
+**Cara kerja:**
+
+| Langkah | Widget | Telegram |
+|---|---|---|
+| Pelanggan minta admin | agen panggil `eskalasi_ke_admin` → tiket terbuka | `/cs` → tiket terbuka (chat id tersimpan di `sessionKey`) |
+| Pesan pelanggan berikutnya | masuk `TicketMessage` (bot **berhenti** menjawab, `answerSource: human_handover`) | sama, dibalas "diteruskan ke admin" |
+| Admin balas | modal Tiket Saya → `POST /api/support/tickets/:id/reply` → disimpan + widget polling `GET /api/public/ticket/messages` tiap 5 dtk (gelembung hijau `.jago-msg.admin`) | endpoint sama → `sendMessage` ke chat id lewat token bot |
+| Selesai | `PATCH /api/support/tickets/:id {status: closed}` → handover berakhir, bot menjawab lagi | sama |
+
+**Berkas:** `src/lib/ticketDelivery.ts` (baru: `telegramChatId`, `findOpenTicket`,
+`deliverAdminReply`), `supportController` (+`replySupportTicket`,
++`updateSupportTicketStatus`), `supportRoutes`, `integrasiController`
+(+handover + `getPublicTicketMessages`), `integrasiRoutes`, `telegramController`
+(`/cs` buat tiket + handover), `public/widget/jagobot.js` (polling + style admin),
+`DashboardLayout.tsx` (modal percakapan + kotak balasan + tutup tiket).
+
+**Verifikasi:** `verify-agent.ts` 47/47, `verify-chat-quality` 36/36,
+`verify-chat-e2e` 24/24, lint + build lulus. Uji nyata: eskalasi → pesan pelanggan
+masuk tiket → admin balas 201 `delivered: true` → widget polling menerima balasan →
+tiket milik orang lain 404 → tiket ditutup → handover selesai.
+

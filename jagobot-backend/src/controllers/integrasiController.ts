@@ -3,6 +3,7 @@ import prisma from '../lib/prisma';
 import { logApiUsage, estimateTokens, resolveBotOwner } from '../lib/usageLog';
 import { recordTokenUsage } from '../middleware/quotaMiddleware';
 import { runChatTurn } from '../lib/chatEngine';
+import { findOpenTicket } from '../lib/ticketDelivery';
 
 /**
  * Chat publik dari Widget Web (Live Chat).
@@ -39,6 +40,32 @@ export const handlePublicChat = async (req: Request, res: Response) => {
             String(sessionKey || '').trim() ||
             `${customerName || 'anonim'}-${Number(botId)}`;
 
+        /**
+         * Handover ke admin: bila sesi ini punya tiket terbuka, percakapan
+         * dilayani manusia. Pesan pelanggan dicatat sebagai TicketMessage dan
+         * bot tidak ikut menjawab — kalau bot tetap menjawab, eskalasi jadi palsu.
+         */
+        const openTicket = await findOpenTicket(Number(botId), resolvedSessionKey);
+        if (openTicket) {
+            await prisma.ticketMessage.create({
+                data: { ticketId: openTicket.id, sender: 'customer', body: String(message).slice(0, 4000) },
+            });
+            return res.json({
+                botId: Number(botId),
+                customerName: customerName || 'Pelanggan JagoBot',
+                reply: 'Terima kasih, pesan Anda sudah diteruskan ke admin kami. Mohon tunggu balasan ya.',
+                data: {
+                    id: openTicket.id,
+                    botId: Number(botId),
+                    aiResponse: 'Terima kasih, pesan Anda sudah diteruskan ke admin kami. Mohon tunggu balasan ya.',
+                    answered: true,
+                    answerSource: 'human_handover',
+                    ticketId: openTicket.id,
+                    agentSteps: [],
+                },
+            });
+        }
+
         const turn = await runChatTurn({
             botId: Number(botId),
             message: String(message),
@@ -46,7 +73,6 @@ export const handlePublicChat = async (req: Request, res: Response) => {
             customerName: customerName || null,
             channel: 'widget',
         });
-
         // Catat pemakaian API (Fase 4). Endpoint publik tidak punya token,
         // jadi pemilik bot dicari dari botId agar tetap bisa diatribusikan.
         const ownerId = await resolveBotOwner(Number(botId));
@@ -91,5 +117,42 @@ export const handlePublicChat = async (req: Request, res: Response) => {
     } catch (error: any) {
         console.error('[PublicChat] Gagal memproses pesan:', error?.message || error);
         return res.status(500).json({ message: 'Gagal memproses pesan', error: error?.message });
+    }
+};
+
+/**
+ * GET /api/public/ticket/messages?botId=&sessionKey=&after=
+ *
+ * Polling widget untuk balasan admin. Tanpa ini balasan admin tersimpan di
+ * database tetapi tidak pernah sampai ke jendela chat pelanggan.
+ */
+export const getPublicTicketMessages = async (req: Request, res: Response) => {
+    try {
+        const botId = Number(req.query.botId);
+        const sessionKey = String(req.query.sessionKey || '').trim();
+        const after = Number(req.query.after) || 0;
+
+        if (!Number.isInteger(botId) || botId <= 0 || !sessionKey) {
+            return res.status(400).json({ message: 'botId dan sessionKey wajib diisi.' });
+        }
+
+        const ticket = await prisma.supportTicket.findFirst({
+            where: { botId, sessionKey },
+            orderBy: { id: 'desc' },
+            select: { id: true, status: true },
+        });
+        if (!ticket) return res.json({ data: { ticketId: null, status: null, messages: [] } });
+
+        const messages = await prisma.ticketMessage.findMany({
+            where: { ticketId: ticket.id, id: { gt: after }, sender: 'admin' },
+            orderBy: { id: 'asc' },
+            take: 20,
+            select: { id: true, body: true, createdAt: true },
+        });
+
+        return res.json({ data: { ticketId: ticket.id, status: ticket.status, messages } });
+    } catch (error: any) {
+        console.error('[PublicTicket] Gagal memuat pesan:', error?.message || error);
+        return res.status(500).json({ message: 'Gagal memuat pesan tiket.' });
     }
 };

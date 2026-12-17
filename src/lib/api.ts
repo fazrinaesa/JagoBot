@@ -206,6 +206,14 @@ export const getSupportTickets = () => {
     return api.get('/support/tickets');
 };
 
+export const replySupportTicket = (ticketId: number, body: string) => {
+    return api.post(`/support/tickets/${ticketId}/reply`, { body });
+};
+
+export const updateSupportTicketStatus = (ticketId: number, status: 'open' | 'closed') => {
+    return api.patch(`/support/tickets/${ticketId}`, { status });
+};
+
 /**
  * 7. Payment & Subscription APIs
  */

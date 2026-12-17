@@ -266,11 +266,34 @@ model SupportTicket {
   message   String
   category  String   @default("umum") // "umum" | "teknis" | "pembayaran" | "pengetahuan"
   status    String   @default("open") // "open" | "closed"
+  /// Kanal asal tiket bila dibuat oleh agen ("widget" | "telegram" | "playground").
+  channel   String?
+  /// Sesi percakapan pelanggan (widget: id browser, telegram: telegram-<chatId>).
+  /// Dipakai admin untuk membalas ke pelanggan yang sama.
+  sessionKey String?
+  /// Bot asal eskalasi (null untuk tiket manual).
+  botId     Int?
   createdAt DateTime @default(now())
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages  TicketMessage[]
 
   @@index([userId, createdAt])
   @@index([status])
+}
+
+/// Satu balasan dalam percakapan tiket (pelanggan <-> admin).
+///
+/// Tanpa tabel ini "eskalasi ke admin" hanya satu arah: pelanggan minta admin,
+/// tiket tercatat, tapi admin tidak punya cara membalas.
+model TicketMessage {
+  id        Int      @id @default(autoincrement())
+  ticketId  Int
+  sender    String   // "admin" | "customer"
+  body      String
+  createdAt DateTime @default(now())
+  ticket    SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, createdAt])
 }
 
 // ─── AGENTIC AI (tool calling) ───

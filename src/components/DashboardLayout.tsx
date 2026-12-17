@@ -25,7 +25,7 @@ import {
   ShoppingBag,
   ListChecks,
 } from "lucide-react";
-import { getUserBots, createProject, getChatLogs, adminGetPlatformNotifications, createSupportTicket, getSupportTickets, getAgentOrders } from "../lib/api";
+import { getUserBots, createProject, getChatLogs, adminGetPlatformNotifications, createSupportTicket, getSupportTickets, replySupportTicket, updateSupportTicketStatus, getAgentOrders } from "../lib/api";
 import { readNotificationSettings, notificationSettingsEvent } from "../lib/notificationSettings";
 import React, { useState, useEffect } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
@@ -116,6 +116,10 @@ export const DashboardLayout = ({ children }: { children: React.ReactNode }) => 
   const [isTicketsOpen, setIsTicketsOpen] = useState(false);
   const [myTickets, setMyTickets] = useState<any[]>([]);
   const [isTicketsLoading, setIsTicketsLoading] = useState(false);
+  const [activeTicketId, setActiveTicketId] = useState<number | null>(null);
+  const [replyBody, setReplyBody] = useState("");
+  const [replyBusy, setReplyBusy] = useState(false);
+  const [replyFeedback, setReplyFeedback] = useState("");
   const location = useLocation();
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
@@ -249,6 +253,7 @@ export const DashboardLayout = ({ children }: { children: React.ReactNode }) => 
     setIsHelpOpen(false);
     setIsTicketsOpen(true);
     setIsTicketsLoading(true);
+    setReplyFeedback("");
     try {
       const { data } = await getSupportTickets();
       setMyTickets(Array.isArray(data?.data) ? data.data : []);
@@ -256,6 +261,39 @@ export const DashboardLayout = ({ children }: { children: React.ReactNode }) => 
       setMyTickets([]);
     } finally {
       setIsTicketsLoading(false);
+    }
+  };
+
+  const sendTicketReply = async (ticketId: number) => {
+    const body = replyBody.trim();
+    if (!body) return;
+    setReplyBusy(true);
+    setReplyFeedback("");
+    try {
+      const { data } = await replySupportTicket(ticketId, body);
+      setReplyFeedback(data?.message || "Balasan terkirim.");
+      setReplyBody("");
+      await openMyTickets();
+      setIsTicketsOpen(true);
+    } catch (error: any) {
+      setReplyFeedback(error?.response?.data?.message || "Gagal mengirim balasan.");
+    } finally {
+      setReplyBusy(false);
+    }
+  };
+
+  const toggleTicketStatus = async (ticketId: number, status: "open" | "closed") => {
+    setReplyBusy(true);
+    setReplyFeedback("");
+    try {
+      const { data } = await updateSupportTicketStatus(ticketId, status);
+      setReplyFeedback(data?.message || "Status diperbarui.");
+      await openMyTickets();
+      setIsTicketsOpen(true);
+    } catch (error: any) {
+      setReplyFeedback(error?.response?.data?.message || "Gagal mengubah status tiket.");
+    } finally {
+      setReplyBusy(false);
     }
   };
 
@@ -893,7 +931,7 @@ export const DashboardLayout = ({ children }: { children: React.ReactNode }) => 
       {/* Modal daftar tiket (termasuk eskalasi dari agen) */}
       <Modal
         open={isTicketsOpen}
-        onClose={() => setIsTicketsOpen(false)}
+        onClose={() => { setIsTicketsOpen(false); setActiveTicketId(null); setReplyFeedback(""); }}
         title="Tiket Saya"
         description="Tiket yang Anda kirim dan eskalasi dari agen bot."
         icon={ListChecks}
@@ -905,33 +943,116 @@ export const DashboardLayout = ({ children }: { children: React.ReactNode }) => 
         ) : myTickets.length === 0 ? (
           <p className="py-6 text-center text-xs text-neutral-500">Belum ada tiket.</p>
         ) : (
-          <div className="max-h-96 space-y-2.5 overflow-y-auto custom-scrollbar pr-1">
-            {myTickets.map((ticket) => (
-              <div key={ticket.id} className="rounded-2xl border border-border-subtle p-3.5 dark:border-neutral-800">
-                <div className="flex items-start justify-between gap-2">
-                  <p className="text-xs font-bold text-neutral-800 dark:text-neutral-100">
-                    #{ticket.id} · {ticket.subject}
-                  </p>
-                  <span
-                    className={cn(
-                      "shrink-0 rounded-full px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide",
-                      ticket.status === "open"
-                        ? "bg-accent-orange/10 text-accent-orange"
-                        : "bg-accent-green/10 text-accent-green"
-                    )}
+          <div className="max-h-[26rem] space-y-2.5 overflow-y-auto custom-scrollbar pr-1">
+            {myTickets.map((ticket) => {
+              const isOpen = activeTicketId === ticket.id;
+              const messages = Array.isArray(ticket.messages) ? ticket.messages : [];
+              return (
+                <div key={ticket.id} className="rounded-2xl border border-border-subtle dark:border-neutral-800">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTicketId(isOpen ? null : ticket.id)}
+                    className="flex w-full items-start justify-between gap-2 p-3.5 text-left"
                   >
-                    {ticket.status === "open" ? "Terbuka" : "Selesai"}
-                  </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-xs font-bold text-neutral-800 dark:text-neutral-100">
+                        #{ticket.id} · {ticket.subject}
+                      </p>
+                      <p className="mt-1 text-[10px] font-medium text-neutral-400">
+                        {ticket.category}
+                        {ticket.channel ? ` · ${ticket.channel}` : ""} · {new Date(ticket.createdAt).toLocaleString("id-ID")}
+                      </p>
+                    </div>
+                    <span
+                      className={cn(
+                        "shrink-0 rounded-full px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide",
+                        ticket.status === "open"
+                          ? "bg-accent-orange/10 text-accent-orange"
+                          : "bg-accent-green/10 text-accent-green"
+                      )}
+                    >
+                      {ticket.status === "open" ? "Terbuka" : "Selesai"}
+                    </span>
+                  </button>
+
+                  {isOpen && (
+                    <div className="space-y-3 border-t border-border-subtle p-3.5 dark:border-neutral-800">
+                      <p className="whitespace-pre-line rounded-xl bg-neutral-50 px-3 py-2 text-[11px] leading-relaxed text-neutral-600 dark:bg-neutral-800/60 dark:text-neutral-300">
+                        {ticket.message}
+                      </p>
+
+                      {messages.length > 0 && (
+                        <div className="space-y-1.5">
+                          {messages.map((msg: any) => (
+                            <div
+                              key={msg.id}
+                              className={cn(
+                                "max-w-[85%] rounded-xl px-3 py-2 text-[11px] leading-relaxed",
+                                msg.sender === "admin"
+                                  ? "ml-auto bg-accent-blue/10 text-neutral-700 dark:text-neutral-200"
+                                  : "bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
+                              )}
+                            >
+                              <p className="mb-0.5 text-[9px] font-bold uppercase tracking-wide text-neutral-400">
+                                {msg.sender === "admin" ? "Admin" : "Pelanggan"}
+                              </p>
+                              <p className="whitespace-pre-line">{msg.body}</p>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {ticket.status === "open" ? (
+                        <div className="flex gap-2">
+                          <textarea
+                            value={replyBody}
+                            onChange={(e) => setReplyBody(e.target.value)}
+                            rows={2}
+                            disabled={replyBusy}
+                            placeholder="Tulis balasan untuk pelanggan..."
+                            className="flex-1 resize-none rounded-xl border border-border-subtle bg-white px-3 py-2 text-[11px] text-neutral-800 outline-none focus:border-accent-blue focus-ring dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100"
+                          />
+                          <Button
+                            type="button"
+                            className="self-end px-3 py-2 text-[11px]"
+                            disabled={replyBusy || !replyBody.trim()}
+                            onClick={() => sendTicketReply(ticket.id)}
+                          >
+                            {replyBusy ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : "Kirim"}
+                          </Button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={replyBusy}
+                          onClick={() => toggleTicketStatus(ticket.id, "open")}
+                          className="text-[11px] font-semibold text-accent-blue hover:underline"
+                        >
+                          Buka kembali tiket
+                        </button>
+                      )}
+
+                      {ticket.status === "open" && (
+                        <button
+                          type="button"
+                          disabled={replyBusy}
+                          onClick={() => toggleTicketStatus(ticket.id, "closed")}
+                          className="text-[11px] font-semibold text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-200"
+                        >
+                          Tutup tiket
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
-                <p className="mt-1.5 line-clamp-3 text-[11px] leading-relaxed text-neutral-500 dark:text-neutral-400">
-                  {ticket.message}
-                </p>
-                <p className="mt-2 text-[10px] font-medium text-neutral-400">
-                  {ticket.category} · {new Date(ticket.createdAt).toLocaleString("id-ID")}
-                </p>
-              </div>
-            ))}
+              );
+            })}
           </div>
+        )}
+        {replyFeedback && (
+          <p className="mt-3 rounded-xl bg-accent-blue/5 px-3 py-2 text-[11px] font-semibold text-accent-blue-dark dark:text-accent-blue-light">
+            {replyFeedback}
+          </p>
         )}
       </Modal>
     </div>

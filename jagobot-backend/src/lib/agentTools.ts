@@ -387,6 +387,11 @@ export const executeTool = async (name: string, args: any, ctx: ToolContext): Pr
                         message: `Pelanggan ${ctx.customerName || '(tanpa nama)'} (${ctx.channel}) meminta bicara dengan admin.\n\nAlasan: ${alasan}`,
                         category: 'umum',
                         status: 'open',
+                        // Simpan asal percakapan supaya admin bisa membalas ke
+                        // pelanggan yang sama (Telegram: chat id, widget: sesi browser).
+                        channel: ctx.channel,
+                        sessionKey: ctx.sessionKey,
+                        botId: ctx.botId,
                     },
                     select: { id: true },
                 });

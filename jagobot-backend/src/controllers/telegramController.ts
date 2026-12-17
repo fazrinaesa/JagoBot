@@ -14,6 +14,7 @@ import { estimateTokens, logApiUsage } from '../lib/usageLog';
 import { getEntitlements } from '../lib/subscriptions';
 import { recordTokenUsage } from '../middleware/quotaMiddleware';
 import { runChatTurn } from '../lib/chatEngine';
+import { findOpenTicket } from '../lib/ticketDelivery';
 
 const api = (token: string, method: string) => `https://api.telegram.org/bot${token}/${method}`;
 const webhookBase = () => process.env.TELEGRAM_WEBHOOK_BASE_URL?.replace(/\/$/, '');
@@ -253,7 +254,45 @@ async function processTelegramMessage(connection: any, message: any) {
     const command = String(message.text || '').trim().split(/\s+/, 1)[0].toLowerCase().split('@')[0];
     if (command === '/start') { await sendTelegramTextChunked(token, message.chat.id, `Halo! Saya ${connection.bot.nama_bot}. Silakan kirim pertanyaan Anda.`, message.message_id); return; }
     if (command === '/help' || command === '/bantuan') { await sendTelegramTextChunked(token, message.chat.id, 'Kirim pertanyaan Anda untuk mendapatkan bantuan dari bot. Ketik /cs untuk meminta bantuan customer service.', message.message_id); return; }
-    if (command === '/cs' || command === '/agent' || command === '/human') { await sendTelegramTextChunked(token, message.chat.id, 'Layanan customer service belum terhubung ke inbox JagoBot. Silakan hubungi pengelola toko melalui kanal kontak yang tersedia.', message.message_id); return; }
+    if (command === '/cs' || command === '/agent' || command === '/human') {
+      // /cs = minta admin manusia. Buat tiket terbuka supaya balasan admin
+      // bisa dikirim balik ke chat ini (handover), bukan sekadar teks.
+      const sessionKey = `telegram-${message.chat.id}`;
+      const existing = await prisma.supportTicket.findFirst({
+        where: { botId: connection.botId, sessionKey, status: 'open' },
+        select: { id: true },
+      });
+      if (existing) {
+        await sendTelegramTextChunked(token, message.chat.id, `Permintaan Anda sudah tercatat (tiket #${existing.id}). Silakan tulis pesan Anda, admin akan membalas di chat ini.`, message.message_id);
+        return;
+      }
+      const ticket = await prisma.supportTicket.create({
+        data: {
+          userId: connection.bot.userId,
+          subject: `Eskalasi dari ${connection.bot.nama_bot || 'bot'}: pelanggan minta admin`.slice(0, 160),
+          message: `Pelanggan ${message.from?.first_name || '(tanpa nama)'} (telegram) meminta bicara dengan admin lewat perintah /cs.`,
+          category: 'umum',
+          status: 'open',
+          channel: 'telegram',
+          sessionKey,
+          botId: connection.botId,
+        },
+        select: { id: true },
+      });
+      await sendTelegramTextChunked(token, message.chat.id, `Baik, permintaan Anda sudah diteruskan ke admin (tiket #${ticket.id}). Silakan tulis pesan Anda sekarang, admin akan membalas di chat ini.`, message.message_id);
+      return;
+    }
+    // Handover ke admin: bila sesi ini punya tiket terbuka, pesan pelanggan
+    // dicatat sebagai TicketMessage dan bot tidak menjawab.
+    const openTicket = await findOpenTicket(connection.botId, `telegram-${message.chat.id}`);
+    if (openTicket) {
+      await prisma.ticketMessage.create({
+        data: { ticketId: openTicket.id, sender: 'customer', body: String(message.text).slice(0, 4000) },
+      });
+      await sendTelegramTextChunked(token, message.chat.id, 'Pesan Anda sudah diteruskan ke admin. Mohon tunggu balasan ya.', message.message_id);
+      return;
+    }
+
     const entitlements = await requireTelegramPlan(connection.bot.userId);
     if (!entitlements) return;
     const used = entitlements.tokensUsedToday;

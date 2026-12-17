@@ -121,7 +121,31 @@ async function main() {
     check('catat_pesanan tanpa items ditolak', (await executeTool('catat_pesanan', { items: [] }, ctx)).ok === false);
     check('qty 0 ditolak', (await executeTool('catat_pesanan', { items: [{ produk: 'thai tea', qty: 0 }] }, ctx)).ok === false);
 
-    console.log('\n── 10. Definisi tool lengkap ──');
+    console.log('\n── 11. Percakapan tiket dua arah (handover) ──');
+    const convSession = `verify-conv-${Date.now()}`;
+    const convTicket = await prisma.supportTicket.create({
+        data: {
+            userId: 81, subject: 'Uji percakapan verify-agent', message: 'Pesan awal tiket uji percakapan.',
+            category: 'umum', status: 'open', channel: 'widget', sessionKey: convSession, botId,
+        },
+        select: { id: true },
+    });
+    const { findOpenTicket } = await import('../src/lib/ticketDelivery');
+    check('findOpenTicket menemukan tiket terbuka', (await findOpenTicket(botId, convSession))?.id === convTicket.id);
+
+    await prisma.ticketMessage.create({ data: { ticketId: convTicket.id, sender: 'customer', body: 'halo admin' } });
+    await prisma.ticketMessage.create({ data: { ticketId: convTicket.id, sender: 'admin', body: 'halo juga' } });
+    const thread = await prisma.ticketMessage.findMany({
+        where: { ticketId: convTicket.id }, orderBy: { id: 'asc' }, select: { sender: true },
+    });
+    check('percakapan menyimpan pesan pelanggan + admin', thread.length === 2 && thread[0].sender === 'customer' && thread[1].sender === 'admin');
+
+    await prisma.supportTicket.update({ where: { id: convTicket.id }, data: { status: 'closed' } });
+    check('tiket ditutup → findOpenTicket null', (await findOpenTicket(botId, convSession)) === null);
+
+    await prisma.supportTicket.delete({ where: { id: convTicket.id } });
+
+    console.log('\n── 12. Definisi tool lengkap ──');
     const { AGENT_TOOLS } = await import('../src/lib/agentTools');
     const names = AGENT_TOOLS.map((t) => t.name);
     check('5 tool terdaftar', names.length === 5, names.join(', '));

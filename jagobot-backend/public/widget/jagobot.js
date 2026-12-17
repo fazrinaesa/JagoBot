@@ -111,6 +111,14 @@
       align-self: flex-start;
       border-bottom-left-radius: 2px;
     }
+    /* Balasan admin manusia — dibedakan dari balasan bot */
+    .jago-msg.admin {
+      background-color: rgba(16, 185, 129, 0.16);
+      border: 1px solid rgba(16, 185, 129, 0.45);
+      color: #d1fae5;
+      align-self: flex-start;
+      border-bottom-left-radius: 2px;
+    }
     .jagobot-input-area {
       padding: 12px;
       border-top: 1px solid rgba(255, 255, 255, 0.05);
@@ -281,5 +289,34 @@ async function sendMessage() {
   inputField.addEventListener('keypress', (e) => {
     if (e.key === 'Enter') sendMessage();
   });
+
+  /**
+   * Polling balasan admin.
+   *
+   * Saat pelanggan dieskalasi ke admin, tiket terbuka dan balasan admin
+   * disimpan di TicketMessage. Widget mengambilnya lewat endpoint publik
+   * supaya balasan itu muncul di jendela chat yang sama.
+   */
+  let lastAdminMessageId = 0;
+  async function pollAdminReplies() {
+    try {
+      const response = await fetch(
+        `${BACKEND_URL}/api/public/ticket/messages?botId=${encodeURIComponent(botId)}` +
+        `&sessionKey=${encodeURIComponent(getSessionKey())}&after=${lastAdminMessageId}`
+      );
+      if (!response.ok) return;
+      const payload = await response.json();
+      const rows = (payload && payload.data && payload.data.messages) || [];
+      rows.forEach(function (row) {
+        if (row.id > lastAdminMessageId) {
+          lastAdminMessageId = row.id;
+          appendMessage(row.body, 'admin');
+        }
+      });
+    } catch (error) {
+      /* polling bersifat tambahan — kegagalan tidak boleh mengganggu chat */
+    }
+  }
+  setInterval(pollAdminReplies, 5000);
 
 })();
