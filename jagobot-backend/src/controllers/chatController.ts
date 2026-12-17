@@ -3,6 +3,7 @@ import prisma from '../lib/prisma';
 import { recordTokenUsage, estimateTokens } from '../middleware/quotaMiddleware';
 import { logApiUsage } from '../lib/usageLog';
 import { runChatTurn } from '../lib/chatEngine';
+import { findOpenTicket } from '../lib/ticketDelivery';
 
 /**
  * Chat dari dashboard (Playground).
@@ -28,13 +29,40 @@ export const handleIncomingChat = async (req: Request, res: Response) => {
         }
 
         const userId = (req as any).user?.id || (req as any).user?.userId;
+        const resolvedSessionKey = String(sessionKey || `playground-${userId || 'anon'}-${botId}`);
+
+        /**
+         * Handover ke admin: bila sesi ini punya tiket terbuka, pesan masuk
+         * TicketMessage dan bot berhenti menjawab — sama seperti widget dan
+         * Telegram. Tanpa ini, eskalasi dari Playground tidak dihormati.
+         */
+        const openTicket = await findOpenTicket(Number(botId), resolvedSessionKey);
+        if (openTicket) {
+            await prisma.ticketMessage.create({
+                data: { ticketId: openTicket.id, sender: 'customer', body: String(message).slice(0, 4000) },
+            });
+            return res.status(200).json({
+                status: 'success',
+                data: {
+                    id: openTicket.id,
+                    botId: Number(botId),
+                    userMessage: String(message),
+                    aiResponse: 'Terima kasih, pesan Anda sudah diteruskan ke admin kami. Mohon tunggu balasan ya.',
+                    platform: 'playground',
+                    answered: true,
+                    answerSource: 'human_handover',
+                    ticketId: openTicket.id,
+                    agentSteps: [],
+                },
+            });
+        }
 
         const turn = await runChatTurn({
             botId: Number(botId),
             message: String(message),
             // Playground: satu percakapan per bot per pengguna dashboard, supaya
             // riwayat uji coba tidak tercampur dengan pelanggan sungguhan.
-            sessionKey: String(sessionKey || `playground-${userId || 'anon'}-${botId}`),
+            sessionKey: resolvedSessionKey,
             customerName: customerName || null,
             channel: 'playground',
         });
