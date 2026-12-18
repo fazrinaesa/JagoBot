@@ -310,6 +310,7 @@ async function processTelegramMessage(connection: any, message: any) {
       sessionKey: `telegram-${message.chat.id}`,
       customerName: message.from?.first_name || null,
       channel: 'telegram',
+      canCancelOrders: message.chat.type === 'private',
     });
 
     const tokenCount = estimateTokens(message.text) + estimateTokens(turn.reply);

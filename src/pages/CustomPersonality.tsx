@@ -315,22 +315,17 @@ export const CustomPersonality = () => {
           </Card>
 
           {/* Mode agen (Agentic AI) */}
-          <Card className="p-6">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h3 className="font-display text-sm font-bold tracking-tight text-neutral-900 dark:text-white">
-                  Mode Agen (Agentic AI)
-                </h3>
-                <p className="mt-1 text-[11px] leading-relaxed text-neutral-500 dark:text-neutral-400">
-                  Bot boleh memanggil alat: cek menu, catat pesanan, cek status pesanan, buat tiket,
-                  dan eskalasi ke admin. Harga tetap diambil dari Knowledge Base.
-                </p>
-              </div>
+          <Card className="space-y-2 p-6">
+            <div className="flex items-center justify-between gap-3">
+              <h3 id="agentic-mode-label" className="min-w-0 font-display text-sm font-bold tracking-tight text-neutral-900 dark:text-white">
+                Mode Agen (Agentic AI)
+              </h3>
               <button
                 type="button"
                 role="switch"
                 aria-checked={agenticEnabled}
-                aria-label="Mode Agen"
+                aria-labelledby="agentic-mode-label"
+                aria-describedby="agentic-mode-description"
                 onClick={() => setAgenticEnabled((prev) => !prev)}
                 className={cn(
                   "relative mt-0.5 h-6 w-11 shrink-0 rounded-full transition-colors focus-ring",
@@ -339,16 +334,14 @@ export const CustomPersonality = () => {
               >
                 <span
                   className={cn(
-                    "absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform",
-                    agenticEnabled ? "translate-x-5" : "translate-x-0.5"
+                    "absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform",
+                    agenticEnabled && "translate-x-5"
                   )}
                 />
               </button>
             </div>
-            <p className="mt-3 text-[10px] leading-relaxed text-neutral-400">
-              {agenticEnabled
-                ? "Aktif — agen akan memutuskan sendiri kapan memanggil alat, dan jejak langkahnya tampil di Playground."
-                : "Nonaktif — bot hanya menjawab dari knowledge seperti biasa."}
+            <p id="agentic-mode-description" className="text-xs leading-relaxed text-neutral-500 dark:text-neutral-400">
+              Catat dan kelola pesanan dari chat, cek menu dari Knowledge Base, dan teruskan pelanggan ke admin.
             </p>
           </Card>
 

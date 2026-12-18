@@ -17,6 +17,7 @@
 import 'dotenv/config';
 import prisma from '../src/lib/prisma';
 import { extractProducts, loadProducts, matchProduct, executeTool, parseRupiah } from '../src/lib/agentTools';
+import { cancelCustomerOrder, CANCELLATION_COMMAND } from '../src/lib/orderCancellation';
 
 let lulus = 0;
 let gagal = 0;
@@ -94,6 +95,28 @@ async function main() {
     const otherCtx = { ...ctx, sessionKey: `${ctx.sessionKey}-lain` };
     const otherStatus = await executeTool('cek_status_pesanan', {}, otherCtx);
     check('sesi lain TIDAK melihat pesanan sesi ini', otherStatus.ok === false, JSON.stringify(otherStatus.data));
+
+    console.log('\n── Pembatalan pesanan ──');
+    const orderId = Number(stored?.id);
+    check('perintah pembatalan mengenali nomor pesanan', CANCELLATION_COMMAND.exec(`Batalkan pesanan #${orderId}`)?.[1] === String(orderId));
+    check('pertanyaan tidak dianggap sebagai perintah pembatalan', !CANCELLATION_COMMAND.test(`Bisa batalkan pesanan #${orderId}?`));
+    check('sesi lain tidak bisa membatalkan', !(await cancelCustomerOrder(botId, otherCtx.sessionKey, orderId)).ok);
+    check('bot lain tidak bisa membatalkan', !(await cancelCustomerOrder(-1, ctx.sessionKey, orderId)).ok);
+    await prisma.order.update({ where: { id: orderId }, data: { status: 'confirmed' } });
+    check('pesanan dikonfirmasi perlu bantuan admin', !(await cancelCustomerOrder(botId, ctx.sessionKey, orderId)).ok);
+    check('status confirmed tetap tersimpan', (await prisma.order.findUnique({ where: { id: orderId } }))?.status === 'confirmed');
+    await prisma.order.update({ where: { id: orderId }, data: { status: 'pending' } });
+    const pendingBefore = await prisma.order.count({ where: { botId, sessionKey: ctx.sessionKey, status: 'pending' } });
+    const cancellations = await Promise.all([
+        cancelCustomerOrder(botId, ctx.sessionKey, orderId),
+        cancelCustomerOrder(botId, ctx.sessionKey, orderId),
+    ]);
+    check('pembatalan bisa diulang tanpa mengubah pesanan lain', cancellations.every((result) => result.ok) &&
+        cancellations.filter((result) => result.reply.includes('sebelumnya')).length === 1);
+    const cancelledStatus = await executeTool('cek_status_pesanan', { orderId }, ctx);
+    check('status cancelled terbaca dari chat', cancelledStatus.ok && (cancelledStatus.data as any)?.status === 'cancelled');
+    const pendingAfter = await prisma.order.count({ where: { botId, sessionKey: ctx.sessionKey, status: 'pending' } });
+    check('pesanan batal keluar dari hitungan menunggu', pendingBefore === 1 && pendingAfter === 0);
 
     console.log('\n── 8. Tool buat_tiket_bantuan & eskalasi ──');
     const ticket = await executeTool('buat_tiket_bantuan', { judul: 'Uji tiket agen', pesan: 'Pesan uji dari verify-agent, mohon abaikan.' }, ctx);

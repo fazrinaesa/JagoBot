@@ -207,19 +207,23 @@
  * memahami pertanyaan lanjutan dan dashboard tidak bisa mengelompokkan
  * pertanyaan per pelanggan.
  */
+var browserSessionKey;
 function getSessionKey() {
+  if (browserSessionKey) return browserSessionKey;
+  var bytes = window.crypto.getRandomValues(new Uint8Array(16));
+  var generated = 'web-' + botId + '-' + Array.from(bytes, function (byte) {
+    return byte.toString(16).padStart(2, '0');
+  }).join('');
   try {
     var key = 'jagobot-session-' + botId;
     var existing = window.localStorage.getItem(key);
-    if (existing) return existing;
-    var generated = 'web-' + botId + '-' + Date.now().toString(36) + '-' +
-      Math.random().toString(36).slice(2, 8);
+    if (existing) return (browserSessionKey = existing);
     window.localStorage.setItem(key, generated);
-    return generated;
   } catch (e) {
-    // localStorage bisa diblokir (mode privat / kebijakan situs).
-    return 'web-' + botId + '-anonim';
+    // Tetap unik per halaman bila localStorage diblokir.
   }
+  browserSessionKey = generated;
+  return browserSessionKey;
 }
 
 async function sendMessage() {

@@ -77,11 +77,17 @@ export const updateOrderStatus = async (req: Request, res: Response) => {
             return res.status(404).json({ message: 'Pesanan tidak ditemukan atau bukan milik akun Anda.' });
         }
 
-        const updated = await prisma.order.update({
-            where: { id: orderId },
+        const [updated] = await prisma.order.updateManyAndReturn({
+            where: {
+                id: orderId,
+                ...(status === 'confirmed' ? { status: { in: ['pending', 'confirmed'] } } : {}),
+            },
             data: { status },
             select: { id: true, status: true, total: true },
         });
+        if (!updated) {
+            return res.status(409).json({ message: 'Pesanan sudah dibatalkan. Daftar pesanan telah berubah.' });
+        }
         return res.json({ message: `Status pesanan #${orderId} diubah menjadi ${status}.`, data: updated });
     } catch (error: any) {
         console.error('[Agent] updateOrderStatus gagal:', error?.message || error);

@@ -72,6 +72,7 @@ export const handlePublicChat = async (req: Request, res: Response) => {
             sessionKey: resolvedSessionKey,
             customerName: customerName || null,
             channel: 'widget',
+            canCancelOrders: new RegExp(`^web-${bot.id}-[a-f0-9]{32}$`).test(resolvedSessionKey),
         });
         // Catat pemakaian API (Fase 4). Endpoint publik tidak punya token,
         // jadi pemilik bot dicari dari botId agar tetap bisa diatribusikan.

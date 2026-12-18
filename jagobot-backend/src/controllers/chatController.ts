@@ -29,7 +29,8 @@ export const handleIncomingChat = async (req: Request, res: Response) => {
         }
 
         const userId = (req as any).user?.id || (req as any).user?.userId;
-        const resolvedSessionKey = String(sessionKey || `playground-${userId || 'anon'}-${botId}`);
+        const ownSessionKey = `playground-${userId || 'anon'}-${botId}`;
+        const resolvedSessionKey = String(sessionKey || ownSessionKey);
 
         /**
          * Handover ke admin: bila sesi ini punya tiket terbuka, pesan masuk
@@ -65,6 +66,7 @@ export const handleIncomingChat = async (req: Request, res: Response) => {
             sessionKey: resolvedSessionKey,
             customerName: customerName || null,
             channel: 'playground',
+            canCancelOrders: Boolean(userId) && resolvedSessionKey === ownSessionKey,
         });
 
         const tokenCount = estimateTokens(String(message)) + estimateTokens(turn.reply);

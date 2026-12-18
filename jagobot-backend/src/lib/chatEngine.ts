@@ -27,6 +27,7 @@ import {
 } from './answerQuality';
 import { findBestMatch, splitIntoEntries, type KnowledgeEntry } from './knowledgeMatch';
 import { runAgent, type AgentStep } from './agentEngine';
+import { cancelCustomerOrder, CANCELLATION_COMMAND } from './orderCancellation';
 
 export type AnswerSource = 'knowledge' | 'greeting' | 'fallback' | 'error' | 'agent';
 
@@ -44,6 +45,7 @@ export interface ChatTurnInput {
     sessionKey: string;
     customerName?: string | null;
     channel: 'playground' | 'widget' | 'telegram' | 'whatsapp';
+    canCancelOrders?: boolean;
     /** Berapa giliran riwayat yang ikut dikirim ke LLM. */
     historyLimit?: number;
 }
@@ -280,6 +282,49 @@ export async function runChatTurn(input: ChatTurnInput): Promise<ChatTurnResult>
     const temperature = CREATIVITY_TEMPERATURE[(bot.creativity || '').toLowerCase()] ?? 0.3;
 
     const conversationId = await resolveConversation(input);
+
+    const cancellation = bot.agenticEnabled ? CANCELLATION_COMMAND.exec(message) : null;
+    if (cancellation) {
+        const orderId = Number(cancellation[1]);
+        let result = { ok: false, reply: 'Untuk membatalkan, ketik "batalkan pesanan #NOMOR" dengan nomor pesanan Anda.' };
+        if (!input.canCancelOrders) {
+            result.reply = 'Ketik "hubungkan saya ke admin" untuk meminta pembatalan dari percakapan ini.';
+        } else if (orderId > 0 && orderId <= 2147483647) {
+            try {
+                result = await cancelCustomerOrder(input.botId, input.sessionKey, orderId);
+            } catch (error) {
+                console.error('[Chat] Pembatalan pesanan gagal:', error instanceof Error ? error.message : error);
+                result.reply = 'Status pembatalan belum dapat diperiksa. Silakan coba lagi.';
+            }
+        }
+
+        const responseTimeMs = Date.now() - started;
+        const log = await prisma.chatLog.create({
+            data: {
+                botId: input.botId, conversationId, userMessage: message, aiResponse: result.reply,
+                platform: input.channel, channel: input.channel, response_time_ms: responseTimeMs,
+                answerSource: 'agent', answered: true,
+            },
+            select: { id: true },
+        });
+        try {
+            await prisma.agentAction.create({
+                data: {
+                    botId: input.botId, chatLogId: log.id, tool: 'batalkan_pesanan',
+                    arguments: JSON.stringify({ orderId: orderId || null }),
+                    result: JSON.stringify({ reply: result.reply }), ok: result.ok,
+                },
+            });
+        } catch (error) {
+            console.warn('[Chat] Gagal mencatat pembatalan:', error instanceof Error ? error.message : error);
+        }
+        return {
+            conversationId, reply: result.reply, answered: true, answerSource: 'agent', failReason: null,
+            matchedKnowledgeId: null, matchedKnowledgeTitle: null, matchScore: null,
+            responseTimeMs, chatLogId: log.id,
+            agentSteps: [{ tool: 'batalkan_pesanan', ok: result.ok, summary: result.reply }],
+        };
+    }
 
     // ─── 1. Sapaan / terima kasih murni ──────────────────────────────────────
     // Bukan pertanyaan: jangan dicocokkan dengan pengetahuan, dan JANGAN dicatat
@@ -530,7 +575,12 @@ ATURAN AGEN:
 2. Panggil catat_pesanan hanya bila pelanggan JELAS ingin memesan (ada produk + jumlah).
 3. Setelah alat dijalankan, sampaikan hasilnya dengan ringkas dan jujur (mis. nomor pesanan).
 4. Jangan mengarang hasil alat. Bila alat menolak (produk tidak ada di menu), sampaikan apa adanya.
-5. Tetap jawab hanya berdasarkan INFORMASI DARI TOKO untuk fakta produk, harga, dan layanan.`,
+5. Tetap jawab hanya berdasarkan INFORMASI DARI TOKO untuk fakta produk, harga, dan layanan.
+6. Jika pelanggan ingin membatalkan pesanan, jangan panggil catat_pesanan. Gunakan cek_status_pesanan bila pelanggan perlu nomor atau status pesanan.
+   ${input.canCancelOrders
+        ? 'Untuk pesanan yang menunggu, arahkan pelanggan mengetik "batalkan pesanan #NOMOR" dengan nomor sebenarnya. Pesanan yang sudah dikonfirmasi ditangani admin.'
+        : 'Pembatalan di sesi ini ditangani admin.'}
+   Jangan mengklaim pesanan sudah dibatalkan kecuali statusnya cancelled. Panggil eskalasi_ke_admin jika pelanggan meminta bantuan admin.`,
                 temperature,
                 customerName: input.customerName,
                 channel: input.channel,

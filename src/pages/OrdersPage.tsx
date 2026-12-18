@@ -3,7 +3,6 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Badge, Button, Card, PageHeader } from "../components/ui";
 import { getAgentOrders, updateAgentOrderStatus } from "../lib/api";
-import { cn } from "../lib/utils";
 
 /**
  * Pesanan yang dicatat agen (Agentic AI).
@@ -79,6 +78,7 @@ export const OrdersPage = () => {
             await load();
         } catch (error: any) {
             setMessage(error?.response?.data?.message || "Gagal mengubah status pesanan.");
+            if (error?.response?.status === 409) await load();
         } finally {
             setBusyId(null);
         }
@@ -166,20 +166,25 @@ export const OrdersPage = () => {
                                 </p>
                             )}
 
-                            {order.status === "pending" && (
+                            {order.status !== "cancelled" && (
                                 <div className="mt-4 flex gap-2">
-                                    <Button
-                                        className={cn("flex-1 py-2 text-xs")}
-                                        disabled={busyId === order.id}
-                                        onClick={() => changeStatus(order.id, "confirmed")}
-                                    >
-                                        <Check className="h-3.5 w-3.5" /> Konfirmasi
-                                    </Button>
+                                    {order.status === "pending" && (
+                                        <Button
+                                            className="flex-1 py-2 text-xs"
+                                            disabled={busyId === order.id}
+                                            onClick={() => changeStatus(order.id, "confirmed")}
+                                        >
+                                            <Check className="h-3.5 w-3.5" /> Konfirmasi
+                                        </Button>
+                                    )}
                                     <Button
                                         variant="secondary"
                                         className="flex-1 py-2 text-xs"
                                         disabled={busyId === order.id}
-                                        onClick={() => changeStatus(order.id, "cancelled")}
+                                        onClick={() => {
+                                            if (order.status === "confirmed" && !window.confirm(`Batalkan pesanan #${order.id} yang sudah dikonfirmasi?`)) return;
+                                            void changeStatus(order.id, "cancelled");
+                                        }}
                                     >
                                         <X className="h-3.5 w-3.5" /> Batalkan
                                     </Button>
